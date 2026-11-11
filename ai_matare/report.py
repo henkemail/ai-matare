@@ -1,0 +1,295 @@
+"""Bygger en fristående HTML-fil. Inga externa resurser, inget skickas iväg."""
+
+from __future__ import annotations
+
+import html
+import os
+from datetime import datetime, timedelta, timezone
+
+from ai_matare.aggregate import buckets
+from ai_matare.db import Row
+from ai_matare.labels import color_for, plan_label, source_label
+
+WIDTH = 760
+HEIGHT = 240
+PAD_L = 42
+PAD_R = 16
+PAD_T = 16
+PAD_B = 32
+
+
+def _esc(value: object) -> str:
+    return html.escape("" if value is None else str(value), quote=True)
+
+
+def _fmt_pct(value: float | None) -> str:
+    if value is None:
+        return "—"
+    return f"{value:.1f}".replace(".", ",") + " %"
+
+
+def _fmt_delta(value: float) -> str:
+    return f"{value:.1f}".replace(".", ",")
+
+
+def _fmt_reset(seconds: int | None) -> str:
+    if seconds is None:
+        return "—"
+    if seconds <= 0:
+        return "nu"
+    mins, _ = divmod(int(seconds), 60)
+    hours, mins = divmod(mins, 60)
+    days, hours = divmod(hours, 24)
+    if days:
+        return f"{days} d {hours} h"
+    if hours:
+        return f"{hours} h {mins} min"
+    return f"{mins} min"
+
+
+def _local(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone()
+
+
+def _chart(rows: list[Row], *, mode: str, now: datetime) -> str:
+    if mode == "timme":
+        start = now - timedelta(hours=48)
+        chosen = [row for row in rows if row.ok and row.procent_anvant is not None and row.tid >= start]
+        title = "Senaste 48 timmarna"
+        tick_hours = 6
+    else:
+        start = now - timedelta(days=62)
+        chosen = [row for row in rows if row.ok and row.procent_anvant is not None and row.tid >= start]
+        collapsed: dict[tuple[str, str], Row] = {}
+        for row in chosen:
+            key = (_local(row.tid).strftime("%Y-%m-%d"), row.kalla)
+            collapsed[key] = row
+        chosen = list(collapsed.values())
+        title = "Senaste två månaderna, sista mätningen varje dag"
+        tick_hours = 24 * 7
+
+    if len(chosen) < 1:
+        return (
+            f"<section class='card'><h2>{_esc(title)}</h2>"
+            "<p class='empty'>Inga mätpunkter i det här fönstret ännu.</p></section>"
+        )
+
+    sources = []
+    for row in chosen:
+        if row.kalla not in sources:
+            sources.append(row.kalla)
+    t0 = min(row.tid for row in chosen)
+    t1 = max(row.tid for row in chosen)
+    if t1 <= t0:
+        t1 = t0 + timedelta(minutes=15)
+    span = (t1 - t0).total_seconds() or 1
+    y_max = max(100.0, max(float(row.procent_anvant or 0) for row in chosen))
+
+    def x_of(dt: datetime) -> float:
+        return PAD_L + (WIDTH - PAD_L - PAD_R) * ((dt - t0).total_seconds() / span)
+
+    def y_of(pct: float) -> float:
+        inner = HEIGHT - PAD_T - PAD_B
+        return PAD_T + inner * (1 - pct / y_max)
+
+    parts = [
+        f"<section class='card'><h2>{_esc(title)}</h2>",
+        f"<svg viewBox='0 0 {WIDTH} {HEIGHT}' role='img' aria-label='{_esc(title)}'>",
+        f"<rect x='0' y='0' width='{WIDTH}' height='{HEIGHT}' fill='#f7f3ea'/>",
+    ]
+    for tick in (0, 25, 50, 75, 100):
+        if tick > y_max:
+            continue
+        y = y_of(tick)
+        parts.append(
+            f"<line x1='{PAD_L}' y1='{y:.1f}' x2='{WIDTH - PAD_R}' y2='{y:.1f}' stroke='#e4dccb'/>"
+        )
+        parts.append(
+            f"<text x='{PAD_L - 6}' y='{y + 4:.1f}' text-anchor='end' class='axis'>{tick}</text>"
+        )
+
+    cursor = t0
+    while cursor <= t1:
+        x = x_of(cursor)
+        parts.append(
+            f"<line x1='{x:.1f}' y1='{PAD_T}' x2='{x:.1f}' y2='{HEIGHT - PAD_B}' stroke='#efe8da'/>"
+        )
+        label = _local(cursor).strftime("%d/%m %H") if mode == "timme" else _local(cursor).strftime("%d/%m")
+        parts.append(
+            f"<text x='{x:.1f}' y='{HEIGHT - 10}' text-anchor='middle' class='axis'>{_esc(label)}</text>"
+        )
+        cursor += timedelta(hours=tick_hours)
+
+    for source in sources:
+        pts = [(x_of(row.tid), y_of(float(row.procent_anvant or 0)), row) for row in chosen if row.kalla == source]
+        pts.sort(key=lambda item: item[0])
+        color = color_for(source)
+        poly = " ".join(f"{x:.1f},{y:.1f}" for x, y, _ in pts)
+        parts.append(f"<polyline fill='none' stroke='{color}' stroke-width='2.2' points='{poly}'/>")
+        for x, y, row in pts:
+            tip = (
+                f"{source_label(source)} {_local(row.tid).strftime('%Y-%m-%d %H:%M')} "
+                f"{_fmt_pct(row.procent_anvant)} använt"
+            )
+            parts.append(f"<circle cx='{x:.1f}' cy='{y:.1f}' r='3.2' fill='{color}'><title>{_esc(tip)}</title></circle>")
+
+    parts.append("</svg><ul class='legend'>")
+    for source in sources:
+        parts.append(
+            f"<li><i style='background:{color_for(source)}'></i>{_esc(source_label(source))}</li>"
+        )
+    parts.append("</ul></section>")
+    return "".join(parts)
+
+
+def _table(rows: list[Row], kind: str, heading: str) -> str:
+    found = buckets(rows, kind)
+    body = []
+    if not found:
+        body.append("<tr><td colspan='6' class='empty'>Inga mätningar ännu.</td></tr>")
+    for bucket in found:
+        body.append(
+            "<tr>"
+            f"<td>{_esc(bucket.etikett)}</td>"
+            f"<td>{_esc(source_label(bucket.kalla))}</td>"
+            f"<td class='num'>{_fmt_delta(bucket.forbrukning)}</td>"
+            f"<td class='num'>{_fmt_pct(bucket.start_procent)}</td>"
+            f"<td class='num'>{_fmt_pct(bucket.slut_procent)}</td>"
+            f"<td class='num'>{bucket.aterstallningar}</td>"
+            "</tr>"
+        )
+    return (
+        f"<section class='card'><h2>{_esc(heading)}</h2>"
+        "<table><thead><tr>"
+        "<th>Period</th><th>Källa</th><th>Förbrukning</th>"
+        "<th>Första %</th><th>Sista %</th><th>Återställningar</th>"
+        "</tr></thead><tbody>"
+        + "".join(body)
+        + "</tbody></table>"
+        "<p class='note'>Förbrukning är procentenheter mellan mätningar. "
+        "Olika källor är olika potter och ska inte läggas ihop. "
+        "Grok Bot visas totalt, eftersom användningsrapporten inte delar upp per bot.</p>"
+        "</section>"
+    )
+
+
+def _latest(rows: list[Row]) -> str:
+    latest: dict[str, Row] = {}
+    for row in rows:
+        latest[row.kalla] = row
+    if not latest:
+        return "<section class='card'><h2>Just nu</h2><p class='empty'>Inga mätningar ännu.</p></section>"
+    order = sorted(latest, key=lambda key: (key != "supergrok", key != "grok-bot", key))
+    cards = []
+    for source in order:
+        row = latest[source]
+        if row.ok and row.procent_anvant is not None:
+            left = max(0.0, 100.0 - float(row.procent_anvant))
+            width = max(0.0, min(100.0, left))
+            plan = plan_label(row.plan) or row.plan or ""
+            cards.append(
+                "<article class='meter'>"
+                f"<header><h3>{_esc(source_label(source))}</h3>"
+                f"<span>{_esc(plan)}</span></header>"
+                f"<p class='big'>{_fmt_pct(left)} kvar</p>"
+                f"<div class='bar' aria-hidden='true'><span style='width:{width:.1f}%'></span></div>"
+                f"<p class='meta'>Använt {_fmt_pct(row.procent_anvant)} · återställning om {_fmt_reset(row.sekunder_till_aterstallning)}</p>"
+                f"<p class='meta'>Senast {_esc(_local(row.tid).strftime('%Y-%m-%d %H:%M'))}</p>"
+                "</article>"
+            )
+        else:
+            cards.append(
+                "<article class='meter meter-bad'>"
+                f"<header><h3>{_esc(source_label(source))}</h3></header>"
+                f"<p class='big'>Ingen siffra</p>"
+                f"<p class='meta'>{_esc(row.fel or 'senaste mätningen misslyckades')}</p>"
+                "</article>"
+            )
+    return "<section class='now'>" + "".join(cards) + "</section>"
+
+
+def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) -> str:
+    clock = now or datetime.now(timezone.utc)
+    banner = ""
+    if demo:
+        banner = "<p class='banner'>Exempeldata, inte dina riktiga kvoter.</p>"
+    generated = _local(clock).strftime("%Y-%m-%d %H:%M")
+    return f"""<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI-kvotmätare</title>
+<style>
+  :root {{
+    --paper: #f3efe4;
+    --card: #fbf8f1;
+    --ink: #1c1915;
+    --muted: #5c564c;
+    --line: #e3d9c6;
+    --accent: #0f6e6e;
+    --bad: #9a3412;
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Avenir Next", "Segoe UI", "Helvetica Neue", sans-serif;
+    line-height: 1.45;
+  }}
+  main {{ max-width: 980px; margin: 0 auto; padding: 28px 18px 64px; }}
+  h1 {{ font-family: Palatino, "Palatino Linotype", Georgia, serif; font-weight: 600; font-size: 2rem; margin: 0 0 4px; letter-spacing: -0.02em; }}
+  h2 {{ font-size: 1.05rem; margin: 0 0 12px; }}
+  h3 {{ margin: 0; font-size: 0.95rem; }}
+  .lede {{ color: var(--muted); margin: 0 0 18px; }}
+  .banner {{ background: #f3e1c4; color: #6a3b12; padding: 10px 12px; border-radius: 10px; }}
+  .now {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 16px 0; }}
+  .meter, .card {{ background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 14px 12px; }}
+  .meter header {{ display: flex; justify-content: space-between; gap: 8px; color: var(--muted); }}
+  .big {{ font-family: Palatino, Georgia, serif; font-size: 1.7rem; margin: 8px 0; }}
+  .meta, .note, .empty {{ color: var(--muted); font-size: 0.86rem; }}
+  .bar {{ height: 8px; background: #ebe3d4; border-radius: 99px; overflow: hidden; }}
+  .bar span {{ display: block; height: 100%; background: var(--accent); }}
+  .meter-bad .big {{ color: var(--bad); }}
+  .card {{ margin-top: 14px; overflow-x: auto; }}
+  svg {{ width: 100%; height: auto; display: block; }}
+  .axis {{ fill: var(--muted); font-size: 11px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
+  .legend {{ display: flex; flex-wrap: wrap; gap: 10px 16px; list-style: none; padding: 8px 0 0; margin: 0; }}
+  .legend i {{ display: inline-block; width: 10px; height: 10px; border-radius: 99px; margin-right: 6px; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 0.92rem; }}
+  th, td {{ text-align: left; padding: 8px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }}
+  th {{ color: var(--muted); font-weight: 600; }}
+  .num {{ text-align: right; font-variant-numeric: tabular-nums; }}
+  @media (max-width: 640px) {{
+    h1 {{ font-size: 1.6rem; }}
+    .big {{ font-size: 1.4rem; }}
+  }}
+</style>
+</head>
+<body>
+<main>
+  <h1>AI-kvotmätare</h1>
+  <p class="lede">Lokal logg. Sidan öppnas som fil och pratar inte med någon server. Uppdaterad { _esc(generated) }.</p>
+  {banner}
+  {_latest(rows)}
+  {_chart(rows, mode="timme", now=clock)}
+  {_chart(rows, mode="dag", now=clock)}
+  {_table(rows, "dag", "Förbrukning per dag")}
+  {_table(rows, "vecka", "Förbrukning per vecka")}
+  {_table(rows, "manad", "Förbrukning per månad")}
+</main>
+</body>
+</html>
+"""
+
+
+def write_html(path, rows: list[Row], *, demo: bool = False, now: datetime | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(render(rows, demo=demo, now=now), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    os.chmod(path, 0o600)
