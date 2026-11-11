@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 from ai_matare.aggregate import buckets  # noqa: E402
 from ai_matare.bot_auth import decrypt_safe_storage  # noqa: E402
 from ai_matare.bot_usage import parse_usage  # noqa: E402
+from ai_matare.codex_usage import latest_snapshot, parse_rate_limits_line  # noqa: E402
 from ai_matare.collect import demo  # noqa: E402
 from ai_matare.db import Row, connect, load_rows  # noqa: E402
 from ai_matare.grok_auth import load_credential  # noqa: E402
@@ -145,6 +147,137 @@ class ReportTest(unittest.TestCase):
             self.assertIn("<svg", page)
             self.assertIn("Förbrukning per vecka", page)
             self.assertIn("Förbrukning per månad", page)
+
+
+def _codex_line(
+    *,
+    used: float = 4.0,
+    week: float = 19.0,
+    timestamp: str = "2026-11-11T08:15:30.123Z",
+    primary_reset: int = 1794176882,
+    week_reset: int = 1794424170,
+) -> str:
+    return json.dumps(
+        {
+            "timestamp": timestamp,
+            "ordinal": 4,
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "rate_limits": {
+                    "primary": {
+                        "used_percent": used,
+                        "window_minutes": 300,
+                        "resets_at": primary_reset,
+                    },
+                    "secondary": {
+                        "used_percent": week,
+                        "window_minutes": 10080,
+                        "resets_at": week_reset,
+                    },
+                },
+            },
+        }
+    )
+
+
+class CodexLogTest(unittest.TestCase):
+    def test_laser_primar_och_sekundar_fran_token_count(self) -> None:
+        snap = parse_rate_limits_line(_codex_line())
+        self.assertIsNotNone(snap)
+        assert snap is not None and snap.primary is not None and snap.secondary is not None
+        self.assertEqual(snap.primary.used_percent, 4.0)
+        self.assertEqual(snap.primary.window_minutes, 300)
+        self.assertEqual(snap.primary.resets_at, datetime.fromtimestamp(1794176882, tz=timezone.utc))
+        self.assertEqual(snap.secondary.used_percent, 19.0)
+        self.assertEqual(snap.secondary.window_minutes, 10080)
+        self.assertEqual(snap.secondary.resets_at, datetime.fromtimestamp(1794424170, tz=timezone.utc))
+        self.assertEqual(snap.observed_at, datetime(2026, 11, 11, 8, 15, 30, 123000, tzinfo=timezone.utc))
+
+    def test_tolererar_andra_faltnamn_och_resets_in_seconds(self) -> None:
+        line = json.dumps(
+            {
+                "time": "2026-11-11T08:00:00Z",
+                "type": "token_count",
+                "rateLimits": {
+                    "primaryWindow": {
+                        "usedPercent": "10,5",
+                        "windowMinutes": 300,
+                        "resetsInSeconds": 1800,
+                    },
+                    "weekly": {
+                        "usage_percent": 20,
+                        "window_duration_mins": 10080,
+                        "resetsAt": 1794424170,
+                    },
+                },
+            }
+        )
+        snap = parse_rate_limits_line(line)
+        self.assertIsNotNone(snap)
+        assert snap is not None and snap.primary is not None and snap.secondary is not None
+        self.assertEqual(snap.primary.used_percent, 10.5)
+        self.assertEqual(snap.primary.resets_at, datetime(2026, 11, 11, 8, 30, tzinfo=timezone.utc))
+        self.assertEqual(snap.secondary.used_percent, 20)
+        self.assertEqual(snap.secondary.window_minutes, 10080)
+
+    def test_sista_raden_i_nyaste_filen_vinner(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            older = root / "2026" / "11" / "01" / "a.jsonl"
+            newer = root / "2026" / "11" / "11" / "b.jsonl"
+            older.parent.mkdir(parents=True)
+            newer.parent.mkdir(parents=True)
+            older.write_text(
+                _codex_line(used=80, week=70, timestamp="2026-11-10T12:00:00.000Z") + "\n",
+                encoding="utf-8",
+            )
+            newer.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"type": "event_msg", "payload": {"type": "user_message", "text": "hemlig text"}}),
+                        _codex_line(used=1, week=2, timestamp="2026-11-11T07:00:00.000Z"),
+                        _codex_line(used=4, week=19, timestamp="2026-11-11T09:00:00.000Z"),
+                        json.dumps({"type": "event_msg", "payload": {"type": "agent_message", "text": "annat hemligt"}}),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            os.utime(older, (1_700_000_000, 1_700_000_000))
+            os.utime(newer, (1_800_000_000, 1_800_000_000))
+            snap = latest_snapshot(root)
+            self.assertIsNotNone(snap)
+            assert snap is not None and snap.primary is not None and snap.secondary is not None
+            self.assertEqual(snap.primary.used_percent, 4)
+            self.assertEqual(snap.secondary.used_percent, 19)
+            self.assertNotIn("hemlig", str(snap))
+
+    def test_aldre_fil_anvands_om_den_har_nyare_handelse(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            quiet = root / "ny.jsonl"
+            active = root / "gammal.jsonl"
+            quiet.write_text(_codex_line(used=1, timestamp="2026-11-10T00:00:00.000Z") + "\n", encoding="utf-8")
+            active.write_text(_codex_line(used=33, timestamp="2026-11-10T18:00:00.000Z") + "\n", encoding="utf-8")
+            early = datetime(2026, 11, 10, 0, 0, tzinfo=timezone.utc).timestamp()
+            later = datetime(2026, 11, 10, 18, 0, tzinfo=timezone.utc).timestamp()
+            os.utime(active, (later + 3600, later + 3600))
+            os.utime(quiet, (early + 3 * 86400, early + 3 * 86400))
+            snap = latest_snapshot(root)
+            self.assertIsNotNone(snap)
+            assert snap is not None and snap.primary is not None
+            self.assertEqual(snap.primary.used_percent, 33)
+
+    def test_saknad_katalog_ger_none(self) -> None:
+        missing = Path(tempfile.gettempdir()) / "ai-matare-codex-finns-inte"
+        self.assertIsNone(latest_snapshot(missing))
+
+    def test_kallkod_anropar_inte_wham(self) -> None:
+        text = (ROOT / "ai_matare" / "codex_usage.py").read_text(encoding="utf-8")
+        self.assertNotIn("chatgpt.com", text)
+        self.assertNotIn("wham", text)
+        self.assertNotIn("auth.json", text)
 
 
 if __name__ == "__main__":
