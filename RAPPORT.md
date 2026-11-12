@@ -1,7 +1,14 @@
 # Slutrapport
 
-Datum: 2026-11-11. Utgångspunkt: kDolphin/grok-usage commit
+Datum: 2026-11-12. Utgångspunkt: kDolphin/grok-usage commit
 `4230e46cce7e56197da61c193c96fc7224cdf435`.
+
+## Nytt
+
+- Codex är inkopplad i `samla` och i rapporten. Källorna är 5 h och vecka. Utan logg står det "Codex: ingen data än". `codex-manuell` är reserv.
+- Rapporten följer ljust och mörkt läge via `prefers-color-scheme` och CSS-variabler.
+- Favicon är en inbäddad SVG-mätare (data-URI), utan extern fil.
+- Veckoprognos per kvot med veckofönster: uppmätt kurva, prognoslinje och tak på 100 %. Grönt på eller under taket, rött över, och då tiden då taket nås. För få punkter ger "för lite data".
 
 ## Vad som fungerar
 
@@ -22,13 +29,34 @@ Datum: 2026-11-11. Utgångspunkt: kDolphin/grok-usage commit
   `POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus`.
 - Varje lyckad eller misslyckad mätning blir en rad i lokal SQLite:
   tid, källa, procent använt, tid till återställning.
+- Codex läses från `~/.codex/sessions` vid `samla`. Bara `rate_limits` i
+  `token_count`-rader används. Sparat blir använt procent, återställningstid
+  och loggens tidsstämpel, för `codex:5h` och `codex:vecka`. Rapporten visar
+  dataålder. `~/.codex/auth.json` läses inte, `wham/usage` anropas inte,
+  hela loggen läses inte in i minnet och meddelandetext skrivs inte ut.
+  `python3 matare.py codex-manuell <procent> [vecka|5h]` sparar en siffra
+  för hand när loggen saknas.
 - `rapport.html` är en fristående fil utan nätverksanrop. Den visar
   graf för senaste 48 timmarna, graf per dag, och tabeller för
-  förbrukning per dag, vecka och månad.
+  förbrukning per dag, vecka och månad. Utan Codex-data står det
+  "Codex: ingen data än".
+- Sidan följer `prefers-color-scheme` med CSS-variabler. Text, kort,
+  diagram och markeringar är läsbara i både ljust och mörkt läge.
+- Favicon är en SVG-mätare inbäddad som data-URI. Den har egen bakgrund
+  så att den syns i bokmärkesfältet.
+- Veckoprognos räknas offline för varje kvot vars period är en vecka
+  (inte Codex 5 h). Takten är lutningen i en minsta-kvadrat-linje genom
+  punkterna sedan senaste återställning, inom sju dygn före resetdatumet.
+  Linjen extrapoleras till det datumet. Diagrammet är inline-SVG med
+  uppmätt kurva, streckad prognos och vågrätt tak på 100 %. Grön markering
+  om prognosen hamnar på eller under taket, röd om den hamnar över, och
+  då även den beräknade tidpunkten då linjen skär 100 %. Färre än två
+  punkter, eller inget resetdatum, ger texten "för lite data".
 - launchd-mall och skript: `scripts/installera.sh`, `starta.sh`, `stoppa.sh`,
   `avinstallera.sh`.
-- Åtta enhetstester utan nätverk är gröna, inklusive dekryptering, parsning
-  och att exempelrapporten har minst två mätpunkter.
+- Enhetstesterna körs utan nätverk och är gröna. De täcker dekryptering,
+  parsning, Codex-logg och insamling, kontrast i båda temana, favicon,
+  veckoprognosens matematik och att exempelrapporten har minst två mätpunkter.
 - `python3 matare.py demo` skriver exempeldata bara i `.demo/` (gitignorerat)
   så att grafen kan granskas utan riktig inloggning.
 
@@ -36,11 +64,9 @@ Datum: 2026-11-11. Utgångspunkt: kDolphin/grok-usage commit
 
 - Launchd-jobbet är **inte installerat**. Det här byggdes inte på din Mac,
   och prompten bad om att kommandona visas innan jobbet läggs in.
-  Därför finns inga riktiga mätpunkter från launchd. Exempelrapporten har
-  två punkter med 15 minuters mellanrum, men de är syntetiska.
-- Codex/ChatGPT är TODO. Det finns inget stabilt dokumenterat API för den
-  kvoten i grok-usage. Det inofficiella `wham/usage`-anropet är medvetet
-  inte inkopplat.
+  Därför finns inga riktiga mätpunkter från launchd. Exempelrapporten är
+  syntetisk: en kurva över 48 timmar och två punkter med 15 minuters
+  mellanrum, plus veckoprognos på den datan.
 - Grok Bot visas totalt. Varken grok-usage eller `GetSandUsageStatus` ger
   en uppdelning per bot.
 - Tre valfria Bot-anrop i grok-usage (åtkomst, hård gräns, usage-summary)

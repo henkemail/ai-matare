@@ -5,8 +5,9 @@ av AI-kvoten som är använd, var 15:e minut, och skriver en HTML-sida med grafe
 och tabeller. Sidan öppnas som en fil. Ingen webbserver, inget skickas till tredje part.
 
 Utgångspunkt: [kDolphin/grok-usage](https://github.com/kDolphin/grok-usage)
-commit `4230e46cce7e56197da61c193c96fc7224cdf435`. Samma inloggningsfiler och
-samma kvot-anrop. Se [NOTICE.md](NOTICE.md).
+commit `4230e46cce7e56197da61c193c96fc7224cdf435`. SuperGrok och Grok Bot använder
+samma inloggningsfiler och samma kvot-anrop. Codex läses bara lokalt.
+Se [NOTICE.md](NOTICE.md).
 
 ## Vad som mäts
 
@@ -15,7 +16,7 @@ samma kvot-anrop. Se [NOTICE.md](NOTICE.md).
 | SuperGrok, totalt | `GET https://cli-chat-proxy.grok.com/v1/billing?format=credits` med token från `~/.grok/auth.json` |
 | Build, Chatt och övriga produkter | samma svar, fältet `productUsage`, en rad per produkt om API:t skickar den |
 | Grok Bot, totalt | `POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus` |
-| Codex / ChatGPT | TODO. Ingen stabil officiell väg. Se slutet. |
+| Codex, 5 h och vecka | Senaste `token_count` med `rate_limits` i `~/.codex/sessions`. Ingen auth-fil och inget nätanrop. |
 
 Grok Bot delas inte upp per bot. grok-usage och användningsanropet ger en
 samlad procent, så tabellen visar totalen.
@@ -33,6 +34,10 @@ Inga lösenord, token eller cookies ligger i den här koden. De läses bara frå
 din dator när skriptet körs, och skrivs aldrig till loggen. Om SuperGrok-token
 är på väg att gå ut förnyas den mot `auth.x.ai` och `~/.grok/auth.json` skrivs
 om, på samma sätt som grok-usage.
+
+Codex använder ingen token. `~/.codex/auth.json` läses inte, och inget anrop
+görs mot Codex eller ChatGPT. Loggarna läses bakifrån, en rad i taget, och
+bara `rate_limits` ur `token_count` behålls.
 
 ## Installera
 
@@ -76,6 +81,15 @@ python3 matare.py samla
 python3 matare.py senaste
 ```
 
+Codex utan färsk loggrad, som manuell reserv:
+
+```bash
+python3 matare.py codex-manuell 19,5 vecka
+python3 matare.py codex-manuell 8
+```
+
+`5h` är standard om fönstret utelämnas. Procent ska vara 0 till 100.
+
 ## Stoppa
 
 Jobbet stannar. Databasen ligger kvar.
@@ -115,7 +129,11 @@ och ska inte committas.
 - Tabeller: förbrukning per dag, vecka och månad, en rad per källa
 - Förbrukning är hur många procentenheter kvoten steg mellan två mätningar
 - Om procenten faller mer än en enhet räknas det som en återställning, inte som negativ förbrukning
-- Olika källor är olika potter. Lägg inte ihop SuperGrok och Grok Bot
+- Olika källor är olika potter. Lägg inte ihop SuperGrok, Grok Bot och Codex
+- Codex visar dataålder, tiden sedan loggens tidsstämpel. Utan data står det "Codex: ingen data än"
+- Sidan följer systemets ljusa eller mörka läge via `prefers-color-scheme` och CSS-variabler. Båda lägena är läsbara
+- Ikonen i bokmärkesfältet är en inbäddad SVG-mätare. Ingen extern fil och inget nätanrop
+- Veckoprognos för varje kvot med veckofönster. Takten räknas med en rät linje genom mätpunkterna sedan senaste återställning, och linjen dras till resetdatumet. Diagrammet visar den uppmätta kurvan, prognoslinjen och taket på 100 %. Grön markering om prognosen hamnar på eller under taket, röd om den hamnar över, och då även tiden då taket beräknas nås. Med för få punkter står det "för lite data". 5-timmarsfönstret ingår inte
 
 ## Prov utan riktiga kvoter
 
@@ -132,8 +150,8 @@ Det skriver bara i `.demo/` och rör inte den riktiga databasen. Märkt exempeld
 python3 -m unittest discover -s tests
 ```
 
-## Codex / ChatGPT
+## Codex
 
-TODO. Codex-kvoten har inget stabilt, dokumenterat API i grok-usage.
-Ett vanligt men inofficiellt anrop (`chatgpt.com/backend-api/wham/usage` med
-`~/.codex/auth.json`) kan sluta fungera utan förvarning, så det är inte inkopplat.
+`python3 matare.py samla` läser senaste kvoten i `~/.codex/sessions` och sparar två källor när loggen har båda: `Codex 5 h` och `Codex vecka`. Siffrorna är `used_percent`, `resets_at` och radens tidsstämpel.
+
+Det inofficiella anropet `chatgpt.com/backend-api/wham/usage` är medvetet inte inkopplat. Saknas en loggrad går det att mata in procenten för hand med `codex-manuell`. Den reserven har ingen återställningstid, så veckoprognosen visar då "för lite data" tills en logg har gett ett resetdatum och minst två punkter i fönstret.
