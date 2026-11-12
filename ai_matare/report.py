@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from ai_matare.aggregate import buckets
 from ai_matare.db import Row
+from ai_matare.prognos import Prognos, prognoser
 from ai_matare.labels import (
     COLORS,
     DARK_COLORS,
@@ -373,6 +374,118 @@ def _latest(rows: list[Row], now: datetime) -> str:
     return "<section class='now'>" + "".join(cards) + "</section>"
 
 
+def _prognos_avsnitt(rows: list[Row]) -> str:
+    found = prognoser(rows)
+    if not found:
+        return ""
+    return (
+        "<section class='card'><h2>Veckoprognos</h2>"
+        "<p class='note'>Linjär prognos från mätpunkterna sedan senaste återställning, "
+        "fram till resetdatumet. Heldragen linje är uppmätt, streckad linje är prognosen "
+        "och den vågräta linjen är taket på 100 %.</p>"
+        "<div class='forecasts'>"
+        + "".join(_prognos_kort(item) for item in found)
+        + "</div></section>"
+    )
+
+
+def _prognos_kort(item: Prognos) -> str:
+    namn = _esc(source_label(item.kalla))
+    if item.prognos_procent is None or item.reset_tid is None or item.linje_vid_start is None:
+        return (
+            "<article class='forecast'>"
+            f"<header><h3>{namn}</h3></header>"
+            "<p class='meta'>för lite data</p>"
+            "</article>"
+        )
+    if item.over_taket:
+        klass, markering = "over", "över taket"
+    elif item.prognos_procent < 100 - 1e-4:
+        klass, markering = "ok", "under taket"
+    else:
+        klass, markering = "ok", "på taket"
+    reset_text = _local(item.reset_tid).strftime("%Y-%m-%d %H:%M")
+    text = f"Prognos {_fmt_pct(item.prognos_procent)} vid återställning {reset_text}."
+    if item.over_taket and item.nar_taket is not None:
+        text += f" Taket nås {_local(item.nar_taket).strftime('%Y-%m-%d %H:%M')}."
+    elif item.over_taket:
+        text += " Taket är redan nått."
+    return (
+        f"<article class='forecast {klass}'>"
+        f"<header><h3>{namn}</h3><span class='pill'>{markering}</span></header>"
+        f"<p class='meta'>{_esc(text)}</p>"
+        f"{_prognos_svg(item)}"
+        "</article>"
+    )
+
+
+def _prognos_svg(item: Prognos) -> str:
+    assert item.reset_tid is not None
+    assert item.prognos_procent is not None
+    assert item.linje_vid_start is not None
+    pts = item.punkter
+    t0 = pts[0][0]
+    t1 = max(item.reset_tid, pts[-1][0])
+    span = (t1 - t0).total_seconds() or 1.0
+    values = [pct for _, pct in pts]
+    values.extend([item.prognos_procent, item.linje_vid_start, 100.0])
+    y_min = min(0.0, min(values))
+    y_max = max(100.0, max(values))
+    pad = (y_max - y_min) * 0.08 or 1.0
+    if y_min < 0:
+        y_min -= pad
+    y_max += pad
+    height = 168
+
+    def x_of(dt: datetime) -> float:
+        return PAD_L + (WIDTH - PAD_L - PAD_R) * ((dt - t0).total_seconds() / span)
+
+    def y_of(pct: float) -> float:
+        inner = height - PAD_T - PAD_B
+        clamped = min(max(pct, y_min), y_max)
+        return PAD_T + inner * (1 - (clamped - y_min) / (y_max - y_min))
+
+    slug = series_class(item.kalla)
+    farg = "over" if item.over_taket else "ok"
+    actual = " ".join(f"{x_of(tid):.1f},{y_of(pct):.1f}" for tid, pct in pts)
+    forecast = (
+        f"{x_of(t0):.1f},{y_of(item.linje_vid_start):.1f} "
+        f"{x_of(item.reset_tid):.1f},{y_of(item.prognos_procent):.1f}"
+    )
+    y100 = y_of(100.0)
+    label = f"{source_label(item.kalla)}, prognos {_fmt_pct(item.prognos_procent)}"
+    parts = [
+        f"<svg viewBox='0 0 {WIDTH} {height}' role='img' aria-label='{_esc(label)}'>",
+        f"<rect class='chart-bg' x='0' y='0' width='{WIDTH}' height='{height}'/>",
+        f"<line class='taklinje' x1='{PAD_L}' y1='{y100:.1f}' x2='{WIDTH - PAD_R}' y2='{y100:.1f}'/>",
+        f"<text class='axis' x='{WIDTH - PAD_R}' y='{max(PAD_T + 11, y100 - 4):.1f}' text-anchor='end'>100 %</text>",
+        f"<polyline class='{slug}' fill='none' stroke-width='2.2' points='{actual}'/>",
+        f"<polyline class='prognoslinje linje-{farg}' points='{forecast}'/>",
+    ]
+    for tid, pct in pts:
+        parts.append(f"<circle class='{slug} dot' cx='{x_of(tid):.1f}' cy='{y_of(pct):.1f}' r='2.6'/>")
+    parts.append(
+        f"<circle class='dot-{farg}' cx='{x_of(item.reset_tid):.1f}' cy='{y_of(item.prognos_procent):.1f}' r='3.4'/>"
+    )
+    if item.nar_taket is not None and t0 <= _aware_utc(item.nar_taket) <= t1:
+        parts.append(
+            f"<circle class='dot-{farg}' cx='{x_of(item.nar_taket):.1f}' cy='{y100:.1f}' r='3.2'/>"
+        )
+    parts.append(f"<text class='axis' x='{PAD_L}' y='{height - 8}'>{_esc(_local(t0).strftime('%d/%m %H'))}</text>")
+    parts.append(
+        f"<text class='axis' x='{WIDTH - PAD_R}' y='{height - 8}' text-anchor='end'>"
+        f"{_esc(_local(t1).strftime('%d/%m %H'))}</text>"
+    )
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def _aware_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) -> str:
     clock = now or datetime.now(timezone.utc)
     banner = ""
@@ -411,6 +524,20 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   .bar {{ height: 8px; background: var(--bar-track); border-radius: 99px; overflow: hidden; }}
   .bar span {{ display: block; height: 100%; background: var(--accent); }}
   .meter-bad .big {{ color: var(--bad); }}
+  .forecasts {{ display: grid; gap: 12px; }}
+  .forecast {{ border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 8px; }}
+  .forecast.ok {{ box-shadow: inset 4px 0 0 var(--ok); }}
+  .forecast.over {{ box-shadow: inset 4px 0 0 var(--over); }}
+  .forecast header {{ display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }}
+  .pill {{ font-size: 0.78rem; font-weight: 650; border-radius: 99px; padding: 2px 8px; }}
+  .forecast.ok .pill {{ color: var(--ok-ink); background: var(--ok-bg); }}
+  .forecast.over .pill {{ color: var(--over-ink); background: var(--over-bg); }}
+  .prognoslinje {{ fill: none; stroke-width: 2; stroke-dasharray: 6 4; }}
+  .linje-ok {{ stroke: var(--ok); }}
+  .linje-over {{ stroke: var(--over); }}
+  .dot-ok {{ fill: var(--ok); stroke: none; }}
+  .dot-over {{ fill: var(--over); stroke: none; }}
+  .taklinje {{ stroke: var(--tak); stroke-dasharray: 4 3; }}
   .card {{ margin-top: 14px; overflow-x: auto; }}
   svg {{ width: 100%; height: auto; display: block; }}
   .chart-bg {{ fill: var(--chart); }}
@@ -436,6 +563,7 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   <p class="lede">Lokal logg. Sidan öppnas som fil och pratar inte med någon server. Uppdaterad { _esc(generated) }.</p>
   {banner}
   {_latest(rows, clock)}
+  {_prognos_avsnitt(rows)}
   {_chart(rows, mode="timme", now=clock)}
   {_chart(rows, mode="dag", now=clock)}
   {_table(rows, "dag", "Förbrukning per dag")}
