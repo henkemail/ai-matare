@@ -1,8 +1,13 @@
-"""Linjär veckoprognos. Inga nätverk.
+"""Veckoprognos. Inga nätverk.
 
-Takten är lutningen i en minsta-kvadrat-linje genom mätpunkterna sedan
-senaste återställning. Prognosen är linjens värde vid resetdatumet.
-Taket är 100 %.
+Perioden börjar vid reset_tid minus sju dygn, med 0 % använt. Huvudprognosen
+är snittakten: senaste procent delat med tiden sedan periodstart, dragen till
+resetdatumet.
+
+Minsta kvadrat genom hela fönstret används inte som huvudprognos. Täta
+mätningar på en platå väger då tyngre än förbrukningen och lutningen blir för
+flack. Den räkningen görs bara på de senaste 48 timmarna och nämns när den
+avviker mer än 20 % från huvudprognosen.
 """
 
 from __future__ import annotations
@@ -15,8 +20,10 @@ from ai_matare.db import Row
 from ai_matare.labels import source_sort_key
 
 VECKA = timedelta(days=7)
+TIMMAR_48 = timedelta(hours=48)
 MIN_PUNKTER = 2
 _TAK = 100.0
+_SKILJER = 0.20
 
 
 @dataclass(frozen=True)
@@ -29,6 +36,16 @@ class Prognos:
     linje_vid_start: float | None
     nar_taket: datetime | None
     over_taket: bool
+    prognos_48h: float | None = None
+    period_start: datetime | None = None
+
+
+def skiljer_sig(a: float, b: float) -> bool:
+    """Sant när två prognoser avviker mer än 20 % från den större."""
+    bas = max(abs(a), abs(b))
+    if bas <= 1e-9:
+        return False
+    return abs(a - b) / bas > _SKILJER
 
 
 def prognoser(rows: list[Row]) -> list[Prognos]:
@@ -55,32 +72,35 @@ def prognoser(rows: list[Row]) -> list[Prognos]:
 def _en_prognos(source: str, points: list[Row]) -> Prognos:
     if not points:
         return _tom(source, (), None)
-    start = _index_efter_droppe(points)
-    current = points[start:]
+    current = points[_index_efter_droppe(points) :]
     reset = _senaste_reset(current)
-    if reset is not None:
-        grans = reset - VECKA
-        current = [row for row in current if _aware(row.tid) >= grans]
+    if reset is None:
+        samples = tuple((_aware(row.tid), float(row.procent_anvant or 0)) for row in current)
+        return _tom(source, samples, None)
+    period_start = reset - VECKA
+    current = [row for row in current if period_start <= _aware(row.tid) <= reset]
     samples = tuple((_aware(row.tid), float(row.procent_anvant or 0)) for row in current)
-    if reset is None or len(samples) < MIN_PUNKTER or reset <= samples[0][0]:
+    if not samples:
         return _tom(source, samples, reset)
-    fit = _minsta_kvadrat(samples)
-    if fit is None:
+    latest_t, latest_p = samples[-1]
+    elapsed = (latest_t - period_start).total_seconds()
+    if elapsed <= 0:
         return _tom(source, samples, reset)
-    slope, intercept = fit
-    prognos = slope * reset.timestamp() + intercept
-    start_y = slope * samples[0][0].timestamp() + intercept
+    rate = latest_p / elapsed
+    prognos = rate * VECKA.total_seconds()
     over = prognos > _TAK + 1e-4
-    hit = _tid_for_tak(slope, intercept, samples) if over else None
+    nar = period_start + timedelta(seconds=_TAK / rate) if over and rate > 1e-12 else None
     return Prognos(
         kalla=source,
         punkter=samples,
         reset_tid=reset,
-        takt_per_timme=slope * 3600.0,
+        takt_per_timme=rate * 3600.0,
         prognos_procent=prognos,
-        linje_vid_start=start_y,
-        nar_taket=hit,
+        linje_vid_start=0.0,
+        nar_taket=nar,
         over_taket=over,
+        prognos_48h=_prognos_48h(samples, reset),
+        period_start=period_start,
     )
 
 
@@ -125,6 +145,22 @@ def _reset_tid(row: Row) -> datetime | None:
     return _aware(row.tid) + timedelta(seconds=int(row.sekunder_till_aterstallning))
 
 
+def _prognos_48h(
+    samples: tuple[tuple[datetime, float], ...],
+    reset: datetime,
+) -> float | None:
+    latest_t = samples[-1][0]
+    grans = latest_t - TIMMAR_48
+    recent = tuple(sample for sample in samples if sample[0] >= grans)
+    if len(recent) < MIN_PUNKTER:
+        return None
+    fit = _minsta_kvadrat(recent)
+    if fit is None:
+        return None
+    slope, intercept = fit
+    return slope * reset.timestamp() + intercept
+
+
 def _minsta_kvadrat(samples: tuple[tuple[datetime, float], ...]) -> tuple[float, float] | None:
     xs = [tid.timestamp() for tid, _ in samples]
     ys = [percent for _, percent in samples]
@@ -137,19 +173,6 @@ def _minsta_kvadrat(samples: tuple[tuple[datetime, float], ...]) -> tuple[float,
     cov = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys))
     slope = cov / var
     return slope, mean_y - slope * mean_x
-
-
-def _tid_for_tak(
-    slope: float,
-    intercept: float,
-    samples: tuple[tuple[datetime, float], ...],
-) -> datetime | None:
-    if slope > 1e-12:
-        return datetime.fromtimestamp((_TAK - intercept) / slope, tz=timezone.utc)
-    for tid, percent in samples:
-        if percent >= _TAK:
-            return tid
-    return None
 
 
 def _aware(dt: datetime) -> datetime:

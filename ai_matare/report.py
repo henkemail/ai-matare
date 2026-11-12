@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from ai_matare.aggregate import buckets
 from ai_matare.db import Row
-from ai_matare.prognos import Prognos, prognoser
+from ai_matare.prognos import Prognos, prognoser, skiljer_sig
 from ai_matare.labels import (
     COLORS,
     DARK_COLORS,
@@ -380,8 +380,9 @@ def _prognos_avsnitt(rows: list[Row]) -> str:
         return ""
     return (
         "<section class='card'><h2>Veckoprognos</h2>"
-        "<p class='note'>Linjär prognos från mätpunkterna sedan senaste återställning, "
-        "fram till resetdatumet. Heldragen linje är uppmätt, streckad linje är prognosen "
+        "<p class='note'>Snittakt från 0 % vid periodens start, sju dygn före återställning, "
+        "dragen till resetdatumet. Om takten de senaste 48 timmarna skiljer sig mer än 20 % "
+        "nämns den också. Heldragen linje är uppmätt, streckad linje är prognosen "
         "och den vågräta linjen är taket på 100 %.</p>"
         "<div class='forecasts'>"
         + "".join(_prognos_kort(item) for item in found)
@@ -406,6 +407,8 @@ def _prognos_kort(item: Prognos) -> str:
         klass, markering = "ok", "på taket"
     reset_text = _local(item.reset_tid).strftime("%Y-%m-%d %H:%M")
     text = f"Prognos {_fmt_pct(item.prognos_procent)} vid återställning {reset_text}."
+    if item.prognos_48h is not None and skiljer_sig(item.prognos_procent, item.prognos_48h):
+        text += f" Senaste 48 timmarna ger {_fmt_pct(item.prognos_48h)}."
     if item.over_taket and item.nar_taket is not None:
         text += f" Taket nås {_local(item.nar_taket).strftime('%Y-%m-%d %H:%M')}."
     elif item.over_taket:
@@ -424,11 +427,12 @@ def _prognos_svg(item: Prognos) -> str:
     assert item.prognos_procent is not None
     assert item.linje_vid_start is not None
     pts = item.punkter
-    t0 = pts[0][0]
+    origin = item.period_start or pts[0][0]
+    t0 = min(origin, pts[0][0])
     t1 = max(item.reset_tid, pts[-1][0])
     span = (t1 - t0).total_seconds() or 1.0
     values = [pct for _, pct in pts]
-    values.extend([item.prognos_procent, item.linje_vid_start, 100.0])
+    values.extend([item.prognos_procent, 0.0, 100.0])
     y_min = min(0.0, min(values))
     y_max = max(100.0, max(values))
     pad = (y_max - y_min) * 0.08 or 1.0
@@ -449,7 +453,7 @@ def _prognos_svg(item: Prognos) -> str:
     farg = "over" if item.over_taket else "ok"
     actual = " ".join(f"{x_of(tid):.1f},{y_of(pct):.1f}" for tid, pct in pts)
     forecast = (
-        f"{x_of(t0):.1f},{y_of(item.linje_vid_start):.1f} "
+        f"{x_of(origin):.1f},{y_of(0.0):.1f} "
         f"{x_of(item.reset_tid):.1f},{y_of(item.prognos_procent):.1f}"
     )
     y100 = y_of(100.0)

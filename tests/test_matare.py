@@ -636,10 +636,10 @@ class PrognosTest(unittest.TestCase):
 
     def test_exakt_tak_ar_inte_over(self) -> None:
         start = datetime(2026, 11, 10, tzinfo=timezone.utc)
-        reset = start + timedelta(days=6)
+        reset = start + timedelta(days=7)
         rows = [
-            _kvot(start, "supergrok", 40, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
-            _kvot(start + timedelta(days=2), "supergrok", 60, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
+            _kvot(start + timedelta(days=2), "supergrok", 40, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
+            _kvot(start + timedelta(days=3, hours=12), "supergrok", 50, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
         ]
         item = prognoser(rows)[0]
         self.assertAlmostEqual(item.prognos_procent or 0, 100.0, places=4)
@@ -652,37 +652,40 @@ class PrognosTest(unittest.TestCase):
 
     def test_linje_over_taket_ger_tidpunkt(self) -> None:
         start = datetime(2026, 11, 10, tzinfo=timezone.utc)
-        reset = start + timedelta(days=3)
+        reset = start + timedelta(days=7)
         rows = [
-            _kvot(start, "grok-bot", 40, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
-            _kvot(start + timedelta(days=1), "grok-bot", 70, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
+            _kvot(start + timedelta(days=1), "grok-bot", 40, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
+            _kvot(start + timedelta(days=2), "grok-bot", 50, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
         ]
         item = prognoser(rows)[0]
-        self.assertAlmostEqual(item.prognos_procent or 0, 130.0, places=4)
+        self.assertAlmostEqual(item.prognos_procent or 0, 175.0, places=4)
         self.assertTrue(item.over_taket)
         self.assertIsNotNone(item.nar_taket)
         assert item.nar_taket is not None
-        self.assertAlmostEqual(item.nar_taket.timestamp(), (start + timedelta(days=2)).timestamp(), places=3)
-        page = render(rows, now=start + timedelta(days=1))
+        self.assertAlmostEqual(item.nar_taket.timestamp(), (start + timedelta(days=4)).timestamp(), places=3)
+        page = render(rows, now=start + timedelta(days=2))
         self.assertIn("över taket", page)
-        self.assertIn("130,0 %", page)
+        self.assertIn("175,0 %", page)
         self.assertIn("Taket nås", page)
         self.assertIn(item.nar_taket.astimezone().strftime("%Y-%m-%d %H:%M"), page)
         self.assertIn("linje-over", page)
         self.assertIn("dot-over", page)
         self.assertNotIn("för lite data", page)
 
-    def test_minsta_kvadrat_anvander_alla_punkter(self) -> None:
+    def test_plata_andrar_inte_snittakten_men_48h_namns(self) -> None:
         start = datetime(2026, 11, 10, tzinfo=timezone.utc)
-        reset = start + timedelta(days=4)
+        reset = start + timedelta(days=7)
         rows = [
-            _kvot(start, "supergrok", 0, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
-            _kvot(start + timedelta(days=1), "supergrok", 0, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
-            _kvot(start + timedelta(days=2), "supergrok", 30, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
+            _kvot(start + timedelta(days=5, hours=12), "supergrok", 10, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
+            _kvot(start + timedelta(days=6), "supergrok", 60, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
         ]
         item = prognoser(rows)[0]
-        self.assertAlmostEqual(item.prognos_procent or 0, 55.0, places=3)
-        self.assertAlmostEqual(item.linje_vid_start or 0, -5.0, places=3)
+        self.assertAlmostEqual(item.prognos_procent or 0, 70.0, places=4)
+        self.assertAlmostEqual(item.prognos_48h or 0, 160.0, places=3)
+        self.assertEqual(item.linje_vid_start, 0.0)
+        page = render(rows, now=start + timedelta(days=6))
+        self.assertIn("70,0 %", page)
+        self.assertIn("Senaste 48 timmarna ger 160,0 %", page)
 
     def test_gamla_punkter_utanfor_fonstren_raknas_inte(self) -> None:
         start = datetime(2026, 11, 1, tzinfo=timezone.utc)
@@ -694,10 +697,10 @@ class PrognosTest(unittest.TestCase):
         ]
         item = prognoser(rows)[0]
         self.assertEqual([pct for _, pct in item.punkter], [60.0, 90.0])
-        self.assertAlmostEqual(item.prognos_procent or 0, 120.0, places=4)
+        self.assertAlmostEqual(item.prognos_procent or 0, 126.0, places=4)
         self.assertTrue(item.over_taket)
         assert item.nar_taket is not None
-        expected = start + timedelta(days=10) + timedelta(days=40 / 15)
+        expected = datetime(2026, 11, 13, 13, 20, tzinfo=timezone.utc)
         self.assertAlmostEqual(item.nar_taket.timestamp(), expected.timestamp(), places=3)
 
     def test_observerad_droppe_startar_om(self) -> None:
@@ -718,18 +721,22 @@ class PrognosTest(unittest.TestCase):
         start = datetime(2026, 11, 10, tzinfo=timezone.utc)
         reset = start + timedelta(days=6)
         en = [_kvot(start, "supergrok", 10, reset, "USAGE_PERIOD_TYPE_WEEKLY")]
-        self.assertIsNone(prognoser(en)[0].prognos_procent)
+        ensam = prognoser(en)[0]
+        self.assertAlmostEqual(ensam.prognos_procent or 0, 70.0, places=4)
+        self.assertIsNone(ensam.prognos_48h)
         samma_tid = [
             _kvot(start, "supergrok", 10, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
             _kvot(start, "supergrok", 12, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
         ]
-        self.assertIsNone(prognoser(samma_tid)[0].prognos_procent)
+        samma = prognoser(samma_tid)[0]
+        self.assertAlmostEqual(samma.prognos_procent or 0, 84.0, places=4)
+        self.assertIsNone(samma.prognos_48h)
         utan_reset = [
             _kvot(start, "supergrok", 10, None, "USAGE_PERIOD_TYPE_WEEKLY"),
             _kvot(start + timedelta(days=1), "supergrok", 20, None, "USAGE_PERIOD_TYPE_WEEKLY"),
         ]
         self.assertIsNone(prognoser(utan_reset)[0].prognos_procent)
-        page = render(en, now=start)
+        page = render(utan_reset, now=start)
         self.assertIn("för lite data", page)
         self.assertIn("SuperGrok", page)
         self.assertNotIn("class='prognoslinje", page)
@@ -756,7 +763,7 @@ class PrognosTest(unittest.TestCase):
         ]
         found = prognoser(rows)
         self.assertEqual(found[0].kalla, "codex:vecka")
-        self.assertAlmostEqual(found[0].prognos_procent or 0, 50.0, places=4)
+        self.assertAlmostEqual(found[0].prognos_procent or 0, 35.0, places=4)
         self.assertFalse(found[0].over_taket)
         page = render(rows, now=start + timedelta(days=1))
         self.assertIn("Codex vecka", page)
@@ -772,6 +779,25 @@ class PrognosTest(unittest.TestCase):
         item = prognoser(rows)[0]
         self.assertAlmostEqual(item.prognos_procent or 0, 70.0, places=4)
         self.assertIsNotNone(item.reset_tid)
+
+    def test_grok_bot_snittakt_ligger_mellan_70_och_90(self) -> None:
+        reset = datetime(2026, 11, 17, 21, 14, tzinfo=timezone.utc)
+        senaste = datetime(2026, 11, 12, 17, 51, tzinfo=timezone.utc)
+        rows = [
+            _kvot(datetime(2026, 11, 11, 18, 52, tzinfo=timezone.utc), "grok-bot", 7.8, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
+            _kvot(senaste, "grok-bot", 19.2, reset, "USAGE_PERIOD_TYPE_WEEKLY"),
+        ]
+        item = prognoser(rows)[0]
+        self.assertEqual(item.kalla, "grok-bot")
+        period = (reset - timedelta(days=7))
+        vanta = 19.2 * timedelta(days=7).total_seconds() / (senaste - period).total_seconds()
+        self.assertAlmostEqual(item.prognos_procent or 0, vanta, places=4)
+        self.assertGreaterEqual(item.prognos_procent or 0, 70)
+        self.assertLessEqual(item.prognos_procent or 0, 90)
+        self.assertFalse(item.over_taket)
+        page = render(rows, now=senaste)
+        self.assertIn("72,3 %", page)
+        self.assertNotIn("Senaste 48 timmarna ger", page)
 
 
 if __name__ == "__main__":
