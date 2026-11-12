@@ -133,7 +133,8 @@ och ska inte committas.
 - Codex visar dataålder, tiden sedan loggens tidsstämpel. Utan data står det "Codex: ingen data än"
 - Sidan följer systemets ljusa eller mörka läge via `prefers-color-scheme` och CSS-variabler. Båda lägena är läsbara
 - Ikonen i bokmärkesfältet är en inbäddad SVG-mätare. Ingen extern fil och inget nätanrop
-- Veckoprognos för varje kvot med veckofönster. Takten räknas med en rät linje genom mätpunkterna sedan senaste återställning, och linjen dras till resetdatumet. Diagrammet visar den uppmätta kurvan, prognoslinjen och taket på 100 %. Grön markering om prognosen hamnar på eller under taket, röd om den hamnar över, och då även tiden då taket beräknas nås. Med för få punkter står det "för lite data". 5-timmarsfönstret ingår inte
+- Överst: en stapel per kvot. Fylld del är läget nu, och en svag streckad del är prognosen vid reset när den finns. Vågrät linje vid 100 %. Prognosdelen är grön på eller under taket, röd över. Över 130 % kapas med pil och etikett. Inline-SVG, färger via CSS-variablerna
+- Veckoprognos för kvoter med veckofönster. Perioden börjar vid återställning minus sju dygn med 0 % använt. Huvudprognosen är snittakten (senaste procent delat med tiden sedan periodstart) dragen till resetdatumet. Lutningen de senaste 48 timmarna nämns om den skiljer sig mer än 20 %. Grön markering på eller under 100 %, röd över, och då tiden då taket nås. Utan resetdatum står det "för lite data". Codex 5 h ingår inte
 
 ## Prov utan riktiga kvoter
 
@@ -154,4 +155,4 @@ python3 -m unittest discover -s tests
 
 `python3 matare.py samla` läser senaste kvoten i `~/.codex/sessions` och sparar två källor när loggen har båda: `Codex 5 h` och `Codex vecka`. Siffrorna är `used_percent`, `resets_at` och radens tidsstämpel.
 
-Det inofficiella anropet `chatgpt.com/backend-api/wham/usage` är medvetet inte inkopplat. Saknas en loggrad går det att mata in procenten för hand med `codex-manuell`. Den reserven har ingen återställningstid, så veckoprognosen visar då "för lite data" tills en logg har gett ett resetdatum och minst två punkter i fönstret.
+Det inofficiella anropet `chatgpt.com/backend-api/wham/usage` är medvetet inte inkopplat. Saknas en loggrad går det att mata in procenten för hand med `codex-manuell`. Den reserven har ingen återställningstid, så veckoprognosen visar då "för lite data" tills en logg har gett ett resetdatum.

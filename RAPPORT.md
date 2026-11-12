@@ -8,7 +8,7 @@ Datum: 2026-11-12. Utgångspunkt: kDolphin/grok-usage commit
 - Codex är inkopplad i `samla` och i rapporten. Källorna är 5 h och vecka. Utan logg står det "Codex: ingen data än". `codex-manuell` är reserv.
 - Rapporten följer ljust och mörkt läge via `prefers-color-scheme` och CSS-variabler.
 - Favicon är en inbäddad SVG-mätare (data-URI), utan extern fil.
-- Veckoprognos per kvot med veckofönster: uppmätt kurva, prognoslinje och tak på 100 %. Grönt på eller under taket, rött över, och då tiden då taket nås. För få punkter ger "för lite data".
+- Veckoprognosen är snittakt från 0 % sju dygn före återställning. 48-timmarslutningen nämns om den skiljer sig mer än 20 %. Överst finns ett stapeldiagram med nuvarande procent och prognos vid reset.
 
 ## Vad som fungerar
 
@@ -45,18 +45,22 @@ Datum: 2026-11-12. Utgångspunkt: kDolphin/grok-usage commit
 - Favicon är en SVG-mätare inbäddad som data-URI. Den har egen bakgrund
   så att den syns i bokmärkesfältet.
 - Veckoprognos räknas offline för varje kvot vars period är en vecka
-  (inte Codex 5 h). Takten är lutningen i en minsta-kvadrat-linje genom
-  punkterna sedan senaste återställning, inom sju dygn före resetdatumet.
-  Linjen extrapoleras till det datumet. Diagrammet är inline-SVG med
-  uppmätt kurva, streckad prognos och vågrätt tak på 100 %. Grön markering
-  om prognosen hamnar på eller under taket, röd om den hamnar över, och
-  då även den beräknade tidpunkten då linjen skär 100 %. Färre än två
-  punkter, eller inget resetdatum, ger texten "för lite data".
+  (inte Codex 5 h). Perioden börjar vid resetdatumet minus sju dygn, med
+  0 % använt. Huvudprognosen är snittakten: senaste procent delat med tiden
+  sedan periodstart, dragen till reset. Minsta kvadrat på de senaste 48
+  timmarna nämns bara om den skiljer sig mer än 20 %. En minsta-kvadrat-linje
+  genom alla punkter används inte, eftersom en tät platå drar ner lutningen.
+  Utan resetdatum står det "för lite data".
+- Överst i `rapport.html` finns ett inline-SVG-stapeldiagram, en stapel per
+  kvot. Fylld del är läget nu. En svag, streckad del visar prognosen vid
+  reset när den finns, grön på eller under 100 % och röd över. En vågrät
+  linje markerar 100 %. Över 130 % kapas med pil och etikett. Färgerna är
+  CSS-variabler, så ljust och mörkt läge följer med.
 - launchd-mall och skript: `scripts/installera.sh`, `starta.sh`, `stoppa.sh`,
   `avinstallera.sh`.
 - Enhetstesterna körs utan nätverk och är gröna. De täcker dekryptering,
   parsning, Codex-logg och insamling, kontrast i båda temana, favicon,
-  veckoprognosens matematik och att exempelrapporten har minst två mätpunkter.
+  veckoprognosens matematik, stapeldiagrammet och att exempelrapporten har minst två mätpunkter.
 - `python3 matare.py demo` skriver exempeldata bara i `.demo/` (gitignorerat)
   så att grafen kan granskas utan riktig inloggning.
 
