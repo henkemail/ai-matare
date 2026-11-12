@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from urllib.parse import unquote
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from io import StringIO
@@ -26,7 +27,7 @@ from ai_matare.grok_auth import load_credential  # noqa: E402
 from ai_matare.grok_usage import parse_billing  # noqa: E402
 from ai_matare.labels import COLORS, DARK_COLORS, UNKNOWN_DARK, UNKNOWN_LIGHT  # noqa: E402
 from ai_matare.redact import redact  # noqa: E402
-from ai_matare.report import DARK_THEME, LIGHT_THEME, render  # noqa: E402
+from ai_matare.report import DARK_THEME, LIGHT_THEME, favicon_href, render  # noqa: E402
 from matare import main  # noqa: E402
 
 
@@ -217,6 +218,23 @@ class TemaTest(unittest.TestCase):
             self.assertGreaterEqual(_kontrast(color, LIGHT_THEME["chart"]), 3.0)
         for color in list(DARK_COLORS.values()) + [UNKNOWN_DARK]:
             self.assertGreaterEqual(_kontrast(color, DARK_THEME["chart"]), 3.0)
+
+
+class FaviconTest(unittest.TestCase):
+    def test_favicon_ar_inbaddad_svg_matare(self) -> None:
+        href = favicon_href()
+        self.assertTrue(href.startswith("data:image/svg+xml,"))
+        svg = unquote(href.removeprefix("data:image/svg+xml,"))
+        self.assertIn("<svg", svg)
+        self.assertIn("viewBox='0 0 16 16'", svg)
+        self.assertIn("<circle", svg)
+        self.assertIn("stroke-linecap='round'", svg)
+        page = render([], now=datetime(2026, 11, 11, 12, tzinfo=timezone.utc))
+        self.assertIn(f'<link rel="icon" type="image/svg+xml" href="{href}">', page)
+        self.assertNotIn("http://", page)
+        self.assertNotIn("https://", page)
+        self.assertNotIn("http://", href)
+        self.assertNotIn("https://", href)
 
 
 def _codex_line(

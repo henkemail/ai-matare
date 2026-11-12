@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import os
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 from ai_matare.aggregate import buckets
 from ai_matare.db import Row
@@ -71,6 +72,24 @@ DARK_THEME = {
     "over-ink": "#fee2e2",
     "over-bg": "#450a0a",
 }
+
+
+# Enkel mätare: båge, visare och nav. Egen bakgrund så den syns i bokmärkesfältet.
+_FAVICON_SVG = (
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'>"
+    "<rect width='16' height='16' rx='3' fill='#115e59'/>"
+    "<path d='M3.2 11.2a4.8 4.8 0 0 1 9.6 0' fill='none' stroke='#f7f3ea' "
+    "stroke-width='1.8' stroke-linecap='round'/>"
+    "<path d='M8 11.2L11.3 6.4' fill='none' stroke='#f6d76b' "
+    "stroke-width='1.8' stroke-linecap='round'/>"
+    "<circle cx='8' cy='11.2' r='1.3' fill='#f7f3ea'/>"
+    "</svg>"
+)
+
+
+def favicon_href() -> str:
+    """Data-URI utan råa http-adresser. # kodas så att fragmentet inte äter ikonen."""
+    return "data:image/svg+xml," + quote(_FAVICON_SVG, safe="")
 
 
 def _theme_css() -> str:
@@ -366,6 +385,7 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/svg+xml" href="{favicon_href()}">
 <title>AI-kvotmätare</title>
 <style>
   {_theme_css()}
