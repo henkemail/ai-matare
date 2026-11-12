@@ -1,7 +1,7 @@
 """Codex-kvot ur lokala sessionsloggar. Inga nätverk och ingen auth-fil.
 
-Loggarna läses bakifrån, rad för rad, tills en rad med kvotsiffror hittas.
-Bara procent, fönsterlängd och återställningstid behålls.
+Loggarna läses bakifrån, en rad i taget. Bara token_count-rader med
+rate_limits används. Procent, fönsterlängd och återställningstid behålls.
 """
 
 from __future__ import annotations
@@ -70,6 +70,8 @@ def parse_rate_limits_line(line: str, fallback_time: datetime | None = None) -> 
 
 
 def parse_event(data: dict, fallback_time: datetime | None = None) -> CodexSnapshot | None:
+    if not _is_token_count(data):
+        return None
     blob = _find_rate_limits(data)
     if blob is None:
         return None
@@ -143,6 +145,8 @@ def _last_snapshot_in_file(path: Path, fallback_time: datetime) -> CodexSnapshot
     except OSError:
         return None
     for raw in lines:
+        if b"token_count" not in raw:
+            continue
         if b"rate_limits" not in raw and b"rateLimits" not in raw and b"rate_limit" not in raw:
             continue
         try:
@@ -153,6 +157,13 @@ def _last_snapshot_in_file(path: Path, fallback_time: datetime) -> CodexSnapshot
         if snap is not None:
             return snap
     return None
+
+
+def _is_token_count(data: dict) -> bool:
+    if data.get("type") == "token_count":
+        return True
+    payload = data.get("payload")
+    return isinstance(payload, dict) and payload.get("type") == "token_count"
 
 
 def _find_rate_limits(data: object) -> dict | None:

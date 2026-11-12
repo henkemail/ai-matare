@@ -26,10 +26,26 @@ def source_label(source: str) -> str:
         return "SuperGrok"
     if source == "grok-bot":
         return "Grok Bot"
+    if source == "codex:5h":
+        return "Codex 5 h"
+    if source == "codex:vecka":
+        return "Codex vecka"
+    if source == "codex":
+        return "Codex"
     if source.startswith("supergrok:"):
         product = source.split(":", 1)[1]
         return _PRODUCTS.get(product, product.replace("Grok", "") or product)
     return source
+
+
+def source_sort_key(source: str) -> tuple[int, str]:
+    order = {
+        "supergrok": 0,
+        "grok-bot": 1,
+        "codex:5h": 2,
+        "codex:vecka": 3,
+    }
+    return (order.get(source, 10), source)
 
 
 def plan_label(tier: str | None) -> str | None:
@@ -45,6 +61,8 @@ COLORS = {
     "supergrok:GrokChat": "#1d4e89",
     "supergrok:GrokImagine": "#7c5c2e",
     "grok-bot": "#6b3f69",
+    "codex:5h": "#0e7490",
+    "codex:vecka": "#9f1239",
 }
 
 

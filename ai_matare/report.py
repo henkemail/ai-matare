@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from ai_matare.aggregate import buckets
 from ai_matare.db import Row
-from ai_matare.labels import color_for, plan_label, source_label
+from ai_matare.labels import color_for, plan_label, source_label, source_sort_key
 
 WIDTH = 760
 HEIGHT = 240
@@ -32,6 +32,29 @@ def _fmt_delta(value: float) -> str:
     return f"{value:.1f}".replace(".", ",")
 
 
+def format_alder(seconds: float) -> str:
+    if seconds < 60:
+        return "0 min"
+    mins, _ = divmod(int(seconds), 60)
+    hours, mins = divmod(mins, 60)
+    days, hours = divmod(hours, 24)
+    if days:
+        return f"{days} d {hours} h"
+    if hours:
+        return f"{hours} h {mins} min"
+    return f"{mins} min"
+
+
+def alder_sekunder(tid: datetime, now: datetime) -> float:
+    return (_aware(now) - _aware(tid)).total_seconds()
+
+
+def _aware(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 def _fmt_reset(seconds: int | None) -> str:
     if seconds is None:
         return "—"
@@ -48,9 +71,26 @@ def _fmt_reset(seconds: int | None) -> str:
 
 
 def _local(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone()
+    return _aware(dt).astimezone()
+
+
+def _sekunder_kvar(row: Row, now: datetime) -> int | None:
+    if row.aterstallning_tid is None:
+        return row.sekunder_till_aterstallning
+    return int((_aware(row.aterstallning_tid) - _aware(now)).total_seconds())
+
+
+def _har_codex(rows: list[Row]) -> bool:
+    return any(row.kalla.startswith("codex:") and row.ok and row.procent_anvant is not None for row in rows)
+
+
+_CODEX_TOM = (
+    "<article class='meter'>"
+    "<header><h3>Codex</h3></header>"
+    "<p class='big'>Ingen data än</p>"
+    "<p class='meta'>Codex: ingen data än</p>"
+    "</article>"
+)
 
 
 def _chart(rows: list[Row], *, mode: str, now: datetime) -> str:
@@ -175,28 +215,35 @@ def _table(rows: list[Row], kind: str, heading: str) -> str:
     )
 
 
-def _latest(rows: list[Row]) -> str:
+def _latest(rows: list[Row], now: datetime) -> str:
     latest: dict[str, Row] = {}
     for row in rows:
         latest[row.kalla] = row
     if not latest:
-        return "<section class='card'><h2>Just nu</h2><p class='empty'>Inga mätningar ännu.</p></section>"
-    order = sorted(latest, key=lambda key: (key != "supergrok", key != "grok-bot", key))
+        return (
+            "<section class='card'><h2>Just nu</h2>"
+            "<p class='empty'>Inga mätningar ännu.</p>"
+            "<p class='meta'>Codex: ingen data än</p></section>"
+        )
     cards = []
-    for source in order:
+    for source in sorted(latest, key=source_sort_key):
         row = latest[source]
         if row.ok and row.procent_anvant is not None:
             left = max(0.0, 100.0 - float(row.procent_anvant))
             width = max(0.0, min(100.0, left))
             plan = plan_label(row.plan) or row.plan or ""
+            age = ""
+            if source.startswith("codex:"):
+                age = f"<p class='meta'>Dataålder {_esc(format_alder(alder_sekunder(row.tid, now)))}</p>"
             cards.append(
                 "<article class='meter'>"
                 f"<header><h3>{_esc(source_label(source))}</h3>"
                 f"<span>{_esc(plan)}</span></header>"
                 f"<p class='big'>{_fmt_pct(left)} kvar</p>"
                 f"<div class='bar' aria-hidden='true'><span style='width:{width:.1f}%'></span></div>"
-                f"<p class='meta'>Använt {_fmt_pct(row.procent_anvant)} · återställning om {_fmt_reset(row.sekunder_till_aterstallning)}</p>"
+                f"<p class='meta'>Använt {_fmt_pct(row.procent_anvant)} · återställning om {_fmt_reset(_sekunder_kvar(row, now))}</p>"
                 f"<p class='meta'>Senast {_esc(_local(row.tid).strftime('%Y-%m-%d %H:%M'))}</p>"
+                f"{age}"
                 "</article>"
             )
         else:
@@ -207,6 +254,8 @@ def _latest(rows: list[Row]) -> str:
                 f"<p class='meta'>{_esc(row.fel or 'senaste mätningen misslyckades')}</p>"
                 "</article>"
             )
+    if not _har_codex(rows):
+        cards.append(_CODEX_TOM)
     return "<section class='now'>" + "".join(cards) + "</section>"
 
 
@@ -274,7 +323,7 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   <h1>AI-kvotmätare</h1>
   <p class="lede">Lokal logg. Sidan öppnas som fil och pratar inte med någon server. Uppdaterad { _esc(generated) }.</p>
   {banner}
-  {_latest(rows)}
+  {_latest(rows, clock)}
   {_chart(rows, mode="timme", now=clock)}
   {_chart(rows, mode="dag", now=clock)}
   {_table(rows, "dag", "Förbrukning per dag")}

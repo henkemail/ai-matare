@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,12 +20,13 @@ from ai_matare.aggregate import buckets  # noqa: E402
 from ai_matare.bot_auth import decrypt_safe_storage  # noqa: E402
 from ai_matare.bot_usage import parse_usage  # noqa: E402
 from ai_matare.codex_usage import latest_snapshot, parse_rate_limits_line  # noqa: E402
-from ai_matare.collect import demo  # noqa: E402
-from ai_matare.db import Row, connect, load_rows  # noqa: E402
+from ai_matare.collect import collect_codex, demo  # noqa: E402
+from ai_matare.db import Row, connect, insert_row, load_rows  # noqa: E402
 from ai_matare.grok_auth import load_credential  # noqa: E402
 from ai_matare.grok_usage import parse_billing  # noqa: E402
 from ai_matare.redact import redact  # noqa: E402
 from ai_matare.report import render  # noqa: E402
+from matare import main  # noqa: E402
 
 
 class RedactTest(unittest.TestCase):
@@ -278,6 +281,235 @@ class CodexLogTest(unittest.TestCase):
         self.assertNotIn("chatgpt.com", text)
         self.assertNotIn("wham", text)
         self.assertNotIn("auth.json", text)
+
+    def test_kvot_i_meddelande_ignoreras(self) -> None:
+        secret = "SUPERHEMLIGT-MEDDELANDE-xyz"
+        line = json.dumps(
+            {
+                "timestamp": "2026-11-11T12:00:00Z",
+                "type": "event_msg",
+                "payload": {
+                    "type": "user_message",
+                    "text": f"{secret} token_count rate_limits",
+                    "rate_limits": {
+                        "primary": {"used_percent": 99, "window_minutes": 300, "resets_at": 1794176882}
+                    },
+                },
+            }
+        )
+        self.assertIsNone(parse_rate_limits_line(line))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.jsonl"
+            path.write_text(line + "\n" + _codex_line(used=4, week=19) + "\n", encoding="utf-8")
+            snap = latest_snapshot(Path(tmp))
+            self.assertIsNotNone(snap)
+            assert snap is not None and snap.primary is not None
+            self.assertEqual(snap.primary.used_percent, 4)
+            self.assertNotIn(secret, str(snap))
+
+
+class CodexInsamlingTest(unittest.TestCase):
+    def test_samlar_femtimmar_och_vecka_fran_loggen(self) -> None:
+        stamp = "2026-11-11T08:15:30.000Z"
+        now = datetime(2026, 11, 11, 10, 20, 30, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "auth.json").write_text('{"access_token":"HEMLIG-AUTH"}', encoding="utf-8")
+            log = root / "2026" / "11" / "11" / "a.jsonl"
+            log.parent.mkdir(parents=True)
+            secret = "SUPERHEMLIGT-MEDDELANDE-xyz"
+            log.write_text(
+                "\n".join(
+                    [
+                        json.dumps({"type": "event_msg", "payload": {"type": "user_message", "text": secret}}),
+                        _codex_line(used=4, week=19, timestamp=stamp),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            db_path = root / "matare.sqlite"
+            conn = connect(db_path)
+            try:
+                notes = collect_codex(conn, now, sessions_dir=root)
+                conn.commit()
+                again = collect_codex(conn, now, sessions_dir=root)
+                conn.commit()
+                rows = load_rows(conn)
+            finally:
+                conn.close()
+            self.assertEqual(len(rows), 2)
+            by_source = {row.kalla: row for row in rows}
+            self.assertEqual(set(by_source), {"codex:5h", "codex:vecka"})
+            self.assertEqual(by_source["codex:5h"].procent_anvant, 4)
+            self.assertEqual(by_source["codex:vecka"].procent_anvant, 19)
+            self.assertEqual(by_source["codex:5h"].periodtyp, "5h")
+            self.assertEqual(by_source["codex:vecka"].periodtyp, "USAGE_PERIOD_TYPE_WEEKLY")
+            self.assertEqual(
+                by_source["codex:5h"].tid,
+                datetime(2026, 11, 11, 8, 15, 30, tzinfo=timezone.utc),
+            )
+            self.assertEqual(
+                by_source["codex:5h"].aterstallning_tid,
+                datetime.fromtimestamp(1794176882, tz=timezone.utc),
+            )
+            self.assertEqual(
+                by_source["codex:vecka"].aterstallning_tid,
+                datetime.fromtimestamp(1794424170, tz=timezone.utc),
+            )
+            self.assertIn("Codex 5 h: 4.0 % använt, dataålder 2 h 5 min", notes)
+            self.assertIn("Codex vecka: 19.0 % använt, dataålder 2 h 5 min", again)
+            blob = "\n".join(notes + again)
+            for row in rows:
+                blob += f" {row.fel or ''} {row.plan or ''}"
+            self.assertNotIn(secret, blob)
+            self.assertNotIn("HEMLIG-AUTH", blob)
+            page = render(rows, now=now)
+            self.assertIn("Codex 5 h", page)
+            self.assertIn("Codex vecka", page)
+            self.assertIn("Dataålder 2 h 5 min", page)
+            self.assertIn("96,0 % kvar", page)
+            self.assertNotIn("Codex: ingen data än", page)
+            self.assertNotIn(secret, page)
+
+    def test_saknad_logg_ger_ingen_data(self) -> None:
+        now = datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = connect(Path(tmp) / "matare.sqlite")
+            try:
+                notes = collect_codex(conn, now, sessions_dir=Path(tmp) / "saknas")
+                rows = load_rows(conn)
+            finally:
+                conn.close()
+        self.assertEqual(notes, ["Codex: ingen data än"])
+        self.assertEqual(rows, [])
+        page = render([], now=now)
+        self.assertIn("Codex: ingen data än", page)
+
+    def test_rapport_utan_codex_visar_tomt(self) -> None:
+        now = datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc)
+        rows = [Row(now, "supergrok", 10, None, None, None, "USAGE_PERIOD_TYPE_WEEKLY", True, None)]
+        page = render(rows, now=now)
+        self.assertIn("Codex: ingen data än", page)
+        self.assertIn("SuperGrok", page)
+
+    def test_demo_visar_codex_med_dataalder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            html_path = Path(tmp) / "rapport.html"
+            demo(
+                db_path=Path(tmp) / "matare.sqlite",
+                html_path=html_path,
+                now=datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc),
+            )
+            text = html_path.read_text(encoding="utf-8")
+            self.assertIn("Codex 5 h", text)
+            self.assertIn("Codex vecka", text)
+            self.assertIn("Dataålder 0 min", text)
+
+    def test_manuellt_sparar_vecka_eller_5h(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            previous = os.environ.get("AI_MATARE_HOME")
+            os.environ["AI_MATARE_HOME"] = str(home)
+            try:
+                out = StringIO()
+                err = StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    self.assertEqual(main(["codex-manuell", "19,5", "vecka"]), 0)
+                    self.assertEqual(main(["codex-manuell", "8"]), 0)
+                    self.assertEqual(main(["codex-manuell", "nej"]), 2)
+                    self.assertEqual(main(["codex-manuell", "140", "5h"]), 2)
+                    self.assertEqual(main(["codex-manuell", "10", "månad"]), 2)
+                self.assertIn("Codex vecka: 19.5 % använt (manuellt)", out.getvalue())
+                self.assertIn("Codex 5 h: 8.0 % använt (manuellt)", out.getvalue())
+                self.assertIn("Procent ska vara ett tal mellan 0 och 100.", err.getvalue())
+                self.assertIn("Fönster ska vara 5h eller vecka.", err.getvalue())
+                self.assertNotIn("nej", err.getvalue())
+                conn = connect(home / "matare.sqlite")
+                try:
+                    rows = load_rows(conn)
+                finally:
+                    conn.close()
+                self.assertEqual([row.kalla for row in rows], ["codex:vecka", "codex:5h"])
+                self.assertAlmostEqual(rows[0].procent_anvant or 0, 19.5)
+                self.assertEqual(rows[0].periodtyp, "USAGE_PERIOD_TYPE_WEEKLY")
+                self.assertEqual(rows[1].periodtyp, "5h")
+                html = (home / "rapport.html").read_text(encoding="utf-8")
+                self.assertIn("Codex vecka", html)
+                self.assertIn("Dataålder", html)
+                self.assertNotIn("Codex: ingen data än", html)
+            finally:
+                if previous is None:
+                    os.environ.pop("AI_MATARE_HOME", None)
+                else:
+                    os.environ["AI_MATARE_HOME"] = previous
+
+    def test_senaste_visar_codex_aven_om_tiden_skiljer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            previous = os.environ.get("AI_MATARE_HOME")
+            os.environ["AI_MATARE_HOME"] = str(home)
+            try:
+                conn = connect(home / "matare.sqlite")
+                try:
+                    insert_row(
+                        conn,
+                        tid=datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc),
+                        kalla="supergrok",
+                        procent_anvant=10,
+                        aterstallning_tid=None,
+                        plan=None,
+                        periodtyp="USAGE_PERIOD_TYPE_WEEKLY",
+                        ok=True,
+                        fel=None,
+                    )
+                    insert_row(
+                        conn,
+                        tid=datetime(2026, 11, 11, 8, 0, tzinfo=timezone.utc),
+                        kalla="codex:5h",
+                        procent_anvant=4,
+                        aterstallning_tid=None,
+                        plan=None,
+                        periodtyp="5h",
+                        ok=True,
+                        fel=None,
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+                out = StringIO()
+                with redirect_stdout(out):
+                    self.assertEqual(main(["senaste"]), 0)
+                text = out.getvalue()
+                self.assertIn("SuperGrok", text)
+                self.assertIn("Codex 5 h", text)
+                self.assertIn("dataålder", text)
+                self.assertNotIn("Codex: ingen data än", text)
+            finally:
+                if previous is None:
+                    os.environ.pop("AI_MATARE_HOME", None)
+                else:
+                    os.environ["AI_MATARE_HOME"] = previous
+
+    def test_vagen_laser_inte_auth_wham_eller_hela_loggen(self) -> None:
+        files = [
+            ROOT / "ai_matare" / "codex_usage.py",
+            ROOT / "ai_matare" / "collect.py",
+            ROOT / "matare.py",
+        ]
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            lowered = text.lower()
+            self.assertNotIn("wham", lowered)
+            self.assertNotIn("chatgpt.com", text)
+            self.assertNotIn("codex/auth.json", text)
+            self.assertNotIn(".codex/auth.json", text)
+        usage = (ROOT / "ai_matare" / "codex_usage.py").read_text(encoding="utf-8")
+        self.assertNotIn("read_text", usage)
+        self.assertNotIn("readlines", usage)
+        self.assertNotIn("urlopen", usage)
+        self.assertNotIn("request_json", usage)
+        self.assertIn("token_count", usage)
 
 
 if __name__ == "__main__":
