@@ -55,6 +55,7 @@ def plan_label(tier: str | None) -> str | None:
 
 
 # Fasta färger, högst en per känd källa. Okända blir bläckgrå.
+# Mörka varianter är ljusare så att linjerna syns på mörk bakgrund.
 COLORS = {
     "supergrok": "#0f6e6e",
     "supergrok:GrokBuild": "#b45309",
@@ -64,7 +65,26 @@ COLORS = {
     "codex:5h": "#0e7490",
     "codex:vecka": "#9f1239",
 }
+DARK_COLORS = {
+    "supergrok": "#5eead4",
+    "supergrok:GrokBuild": "#fdba74",
+    "supergrok:GrokChat": "#7dd3fc",
+    "supergrok:GrokImagine": "#f0d0a0",
+    "grok-bot": "#f0abfc",
+    "codex:5h": "#67e8f9",
+    "codex:vecka": "#fda4af",
+}
+UNKNOWN_LIGHT = "#57534e"
+UNKNOWN_DARK = "#e7e5e4"
 
 
 def color_for(source: str) -> str:
-    return COLORS.get(source, "#57534e")
+    return COLORS.get(source, UNKNOWN_LIGHT)
+
+
+def series_class(source: str) -> str:
+    """CSS-klass för en källa. Okända delar klass så att temat kan byta färg."""
+    if source not in COLORS:
+        return "s-okand"
+    slug = "".join(ch.lower() if ch.isalnum() else "-" for ch in source)
+    return "s-" + slug

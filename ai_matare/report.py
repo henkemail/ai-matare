@@ -8,7 +8,16 @@ from datetime import datetime, timedelta, timezone
 
 from ai_matare.aggregate import buckets
 from ai_matare.db import Row
-from ai_matare.labels import color_for, plan_label, source_label, source_sort_key
+from ai_matare.labels import (
+    COLORS,
+    DARK_COLORS,
+    UNKNOWN_DARK,
+    UNKNOWN_LIGHT,
+    plan_label,
+    series_class,
+    source_label,
+    source_sort_key,
+)
 
 WIDTH = 760
 HEIGHT = 240
@@ -16,6 +25,90 @@ PAD_L = 42
 PAD_R = 16
 PAD_T = 16
 PAD_B = 32
+
+# Båda paletterna ska gå att läsa: brödtext minst 4,5:1, linjer minst 3:1.
+LIGHT_THEME = {
+    "paper": "#f3efe4",
+    "card": "#fbf8f1",
+    "ink": "#1c1915",
+    "muted": "#5c564c",
+    "line": "#e3d9c6",
+    "accent": "#0f6e6e",
+    "bad": "#9a3412",
+    "banner-bg": "#f3e1c4",
+    "banner-ink": "#6a3b12",
+    "bar-track": "#ebe3d4",
+    "chart": "#f7f3ea",
+    "grid": "#efe8da",
+    "grid-strong": "#e4dccb",
+    "ok": "#166534",
+    "over": "#b91c1c",
+    "tak": "#9a3412",
+    "ok-ink": "#14532d",
+    "ok-bg": "#dcfce7",
+    "over-ink": "#7f1d1d",
+    "over-bg": "#fee2e2",
+}
+DARK_THEME = {
+    "paper": "#141210",
+    "card": "#221e19",
+    "ink": "#f6f1e7",
+    "muted": "#d5c9b8",
+    "line": "#4a4339",
+    "accent": "#5eead4",
+    "bad": "#fdba74",
+    "banner-bg": "#4a3216",
+    "banner-ink": "#fff1d6",
+    "bar-track": "#3a322a",
+    "chart": "#1b1814",
+    "grid": "#3c362e",
+    "grid-strong": "#564e43",
+    "ok": "#86efac",
+    "over": "#fca5a5",
+    "tak": "#fdba74",
+    "ok-ink": "#dcfce7",
+    "ok-bg": "#052e16",
+    "over-ink": "#fee2e2",
+    "over-bg": "#450a0a",
+}
+
+
+def _theme_css() -> str:
+    def block(theme: dict[str, str]) -> str:
+        return "\n".join(f"    --{name}: {value};" for name, value in theme.items())
+
+    return (
+        ":root {\n"
+        "    color-scheme: light dark;\n"
+        f"{block(LIGHT_THEME)}\n"
+        "  }\n"
+        "  @media (prefers-color-scheme: dark) {\n"
+        "    :root {\n"
+        f"{block(DARK_THEME)}\n"
+        "    }\n"
+        "  }"
+    )
+
+
+def _series_css() -> str:
+    def rules(colors: dict[str, str], unknown: str) -> str:
+        lines = []
+        items = [(series_class(source), color) for source, color in colors.items()]
+        items.append(("s-okand", unknown))
+        for slug, color in items:
+            lines.append(
+                f"  .{slug} {{ stroke: {color}; }} "
+                f".{slug}.dot {{ fill: {color}; stroke: none; }} "
+                f".swatch.{slug} {{ background: {color}; }}"
+            )
+        return "\n".join(lines)
+
+    return (
+        f"{rules(COLORS, UNKNOWN_LIGHT)}\n"
+        "  @media (prefers-color-scheme: dark) {\n"
+        f"{rules(DARK_COLORS, UNKNOWN_DARK)}\n"
+        "  }"
+    )
 
 
 def _esc(value: object) -> str:
@@ -137,14 +230,14 @@ def _chart(rows: list[Row], *, mode: str, now: datetime) -> str:
     parts = [
         f"<section class='card'><h2>{_esc(title)}</h2>",
         f"<svg viewBox='0 0 {WIDTH} {HEIGHT}' role='img' aria-label='{_esc(title)}'>",
-        f"<rect x='0' y='0' width='{WIDTH}' height='{HEIGHT}' fill='#f7f3ea'/>",
+        f"<rect class='chart-bg' x='0' y='0' width='{WIDTH}' height='{HEIGHT}'/>",
     ]
     for tick in (0, 25, 50, 75, 100):
         if tick > y_max:
             continue
         y = y_of(tick)
         parts.append(
-            f"<line x1='{PAD_L}' y1='{y:.1f}' x2='{WIDTH - PAD_R}' y2='{y:.1f}' stroke='#e4dccb'/>"
+            f"<line class='grid-strong' x1='{PAD_L}' y1='{y:.1f}' x2='{WIDTH - PAD_R}' y2='{y:.1f}'/>"
         )
         parts.append(
             f"<text x='{PAD_L - 6}' y='{y + 4:.1f}' text-anchor='end' class='axis'>{tick}</text>"
@@ -154,7 +247,7 @@ def _chart(rows: list[Row], *, mode: str, now: datetime) -> str:
     while cursor <= t1:
         x = x_of(cursor)
         parts.append(
-            f"<line x1='{x:.1f}' y1='{PAD_T}' x2='{x:.1f}' y2='{HEIGHT - PAD_B}' stroke='#efe8da'/>"
+            f"<line class='grid' x1='{x:.1f}' y1='{PAD_T}' x2='{x:.1f}' y2='{HEIGHT - PAD_B}'/>"
         )
         label = _local(cursor).strftime("%d/%m %H") if mode == "timme" else _local(cursor).strftime("%d/%m")
         parts.append(
@@ -165,20 +258,22 @@ def _chart(rows: list[Row], *, mode: str, now: datetime) -> str:
     for source in sources:
         pts = [(x_of(row.tid), y_of(float(row.procent_anvant or 0)), row) for row in chosen if row.kalla == source]
         pts.sort(key=lambda item: item[0])
-        color = color_for(source)
+        slug = series_class(source)
         poly = " ".join(f"{x:.1f},{y:.1f}" for x, y, _ in pts)
-        parts.append(f"<polyline fill='none' stroke='{color}' stroke-width='2.2' points='{poly}'/>")
+        parts.append(f"<polyline class='{slug}' fill='none' stroke-width='2.2' points='{poly}'/>")
         for x, y, row in pts:
             tip = (
                 f"{source_label(source)} {_local(row.tid).strftime('%Y-%m-%d %H:%M')} "
                 f"{_fmt_pct(row.procent_anvant)} använt"
             )
-            parts.append(f"<circle cx='{x:.1f}' cy='{y:.1f}' r='3.2' fill='{color}'><title>{_esc(tip)}</title></circle>")
+            parts.append(
+                f"<circle class='{slug} dot' cx='{x:.1f}' cy='{y:.1f}' r='3.2'><title>{_esc(tip)}</title></circle>"
+            )
 
     parts.append("</svg><ul class='legend'>")
     for source in sources:
         parts.append(
-            f"<li><i style='background:{color_for(source)}'></i>{_esc(source_label(source))}</li>"
+            f"<li><i class='swatch {series_class(source)}'></i>{_esc(source_label(source))}</li>"
         )
     parts.append("</ul></section>")
     return "".join(parts)
@@ -270,17 +365,10 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>AI-kvotmätare</title>
 <style>
-  :root {{
-    --paper: #f3efe4;
-    --card: #fbf8f1;
-    --ink: #1c1915;
-    --muted: #5c564c;
-    --line: #e3d9c6;
-    --accent: #0f6e6e;
-    --bad: #9a3412;
-  }}
+  {_theme_css()}
   * {{ box-sizing: border-box; }}
   body {{
     margin: 0;
@@ -294,20 +382,24 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   h2 {{ font-size: 1.05rem; margin: 0 0 12px; }}
   h3 {{ margin: 0; font-size: 0.95rem; }}
   .lede {{ color: var(--muted); margin: 0 0 18px; }}
-  .banner {{ background: #f3e1c4; color: #6a3b12; padding: 10px 12px; border-radius: 10px; }}
+  .banner {{ background: var(--banner-bg); color: var(--banner-ink); padding: 10px 12px; border-radius: 10px; }}
   .now {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 16px 0; }}
   .meter, .card {{ background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 14px 12px; }}
   .meter header {{ display: flex; justify-content: space-between; gap: 8px; color: var(--muted); }}
   .big {{ font-family: Palatino, Georgia, serif; font-size: 1.7rem; margin: 8px 0; }}
   .meta, .note, .empty {{ color: var(--muted); font-size: 0.86rem; }}
-  .bar {{ height: 8px; background: #ebe3d4; border-radius: 99px; overflow: hidden; }}
+  .bar {{ height: 8px; background: var(--bar-track); border-radius: 99px; overflow: hidden; }}
   .bar span {{ display: block; height: 100%; background: var(--accent); }}
   .meter-bad .big {{ color: var(--bad); }}
   .card {{ margin-top: 14px; overflow-x: auto; }}
   svg {{ width: 100%; height: auto; display: block; }}
+  .chart-bg {{ fill: var(--chart); }}
+  .grid {{ stroke: var(--grid); }}
+  .grid-strong {{ stroke: var(--grid-strong); }}
   .axis {{ fill: var(--muted); font-size: 11px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
   .legend {{ display: flex; flex-wrap: wrap; gap: 10px 16px; list-style: none; padding: 8px 0 0; margin: 0; }}
   .legend i {{ display: inline-block; width: 10px; height: 10px; border-radius: 99px; margin-right: 6px; }}
+  {_series_css()}
   table {{ width: 100%; border-collapse: collapse; font-size: 0.92rem; }}
   th, td {{ text-align: left; padding: 8px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }}
   th {{ color: var(--muted); font-weight: 600; }}

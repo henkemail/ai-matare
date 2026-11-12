@@ -24,8 +24,9 @@ from ai_matare.collect import collect_codex, demo  # noqa: E402
 from ai_matare.db import Row, connect, insert_row, load_rows  # noqa: E402
 from ai_matare.grok_auth import load_credential  # noqa: E402
 from ai_matare.grok_usage import parse_billing  # noqa: E402
+from ai_matare.labels import COLORS, DARK_COLORS, UNKNOWN_DARK, UNKNOWN_LIGHT  # noqa: E402
 from ai_matare.redact import redact  # noqa: E402
-from ai_matare.report import render  # noqa: E402
+from ai_matare.report import DARK_THEME, LIGHT_THEME, render  # noqa: E402
 from matare import main  # noqa: E402
 
 
@@ -150,6 +151,72 @@ class ReportTest(unittest.TestCase):
             self.assertIn("<svg", page)
             self.assertIn("Förbrukning per vecka", page)
             self.assertIn("Förbrukning per månad", page)
+
+
+def _kanal(value: int) -> float:
+    channel = value / 255
+    if channel <= 0.04045:
+        return channel / 12.92
+    return ((channel + 0.055) / 1.055) ** 2.4
+
+
+def _luminans(farg: str) -> float:
+    raw = farg.lstrip("#")
+    red, green, blue = int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16)
+    return 0.2126 * _kanal(red) + 0.7152 * _kanal(green) + 0.0722 * _kanal(blue)
+
+
+def _kontrast(a: str, b: str) -> float:
+    left, right = _luminans(a), _luminans(b)
+    ljus, mork = max(left, right), min(left, right)
+    return (ljus + 0.05) / (mork + 0.05)
+
+
+class TemaTest(unittest.TestCase):
+    def test_css_foljer_prefers_color_scheme(self) -> None:
+        now = datetime(2026, 11, 11, 12, tzinfo=timezone.utc)
+        rows = [
+            Row(now - timedelta(hours=2), "supergrok", 10, None, None, None, "USAGE_PERIOD_TYPE_WEEKLY", True, None),
+            Row(now, "supergrok", 14, None, None, None, "USAGE_PERIOD_TYPE_WEEKLY", True, None),
+            Row(now, "okand-kalla", 8, None, None, None, "USAGE_PERIOD_TYPE_WEEKLY", True, None),
+        ]
+        page = render(rows, now=now)
+        self.assertIn("prefers-color-scheme: dark", page)
+        self.assertIn("color-scheme: light dark", page)
+        self.assertIn("var(--paper)", page)
+        self.assertIn("var(--ink)", page)
+        self.assertIn("var(--chart)", page)
+        self.assertLess(page.find("color-scheme: light dark"), page.find("prefers-color-scheme: dark"))
+        dark_at = page.find("prefers-color-scheme: dark")
+        self.assertLess(dark_at, page.find("--paper: #141210"))
+        self.assertLess(dark_at, page.find("--ink: #f6f1e7"))
+        self.assertIn("chart-bg", page)
+        self.assertIn("s-supergrok", page)
+        self.assertIn("s-okand", page)
+        self.assertNotIn("fill='#f7f3ea'", page)
+        self.assertNotIn('fill="#f7f3ea"', page)
+        self.assertNotIn("stroke='#e4dccb'", page)
+        self.assertNotIn("http://", page)
+        self.assertNotIn("https://", page)
+
+    def test_bada_lagena_har_lasbar_kontrast(self) -> None:
+        for theme in (LIGHT_THEME, DARK_THEME):
+            self.assertGreaterEqual(_kontrast(theme["ink"], theme["paper"]), 4.5)
+            self.assertGreaterEqual(_kontrast(theme["ink"], theme["card"]), 4.5)
+            self.assertGreaterEqual(_kontrast(theme["muted"], theme["paper"]), 4.5)
+            self.assertGreaterEqual(_kontrast(theme["muted"], theme["card"]), 4.5)
+            self.assertGreaterEqual(_kontrast(theme["bad"], theme["card"]), 4.5)
+            self.assertGreaterEqual(_kontrast(theme["banner-ink"], theme["banner-bg"]), 4.5)
+            self.assertGreaterEqual(_kontrast(theme["accent"], theme["bar-track"]), 3.0)
+            self.assertGreaterEqual(_kontrast(theme["ok"], theme["chart"]), 3.0)
+            self.assertGreaterEqual(_kontrast(theme["over"], theme["chart"]), 3.0)
+            self.assertGreaterEqual(_kontrast(theme["tak"], theme["chart"]), 3.0)
+            self.assertGreaterEqual(_kontrast(theme["ok-ink"], theme["ok-bg"]), 4.5)
+            self.assertGreaterEqual(_kontrast(theme["over-ink"], theme["over-bg"]), 4.5)
+        for color in list(COLORS.values()) + [UNKNOWN_LIGHT]:
+            self.assertGreaterEqual(_kontrast(color, LIGHT_THEME["chart"]), 3.0)
+        for color in list(DARK_COLORS.values()) + [UNKNOWN_DARK]:
+            self.assertGreaterEqual(_kontrast(color, DARK_THEME["chart"]), 3.0)
 
 
 def _codex_line(
