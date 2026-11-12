@@ -799,6 +799,37 @@ class PrognosTest(unittest.TestCase):
         self.assertIn("72,3 %", page)
         self.assertNotIn("Senaste 48 timmarna ger", page)
 
+    def test_stapeldiagram_innehaller_alla_kallor(self) -> None:
+        start = datetime(2026, 11, 12, 12, tzinfo=timezone.utc)
+        reset = start + timedelta(days=6)
+        spec = (
+            ("supergrok", 10.0, "USAGE_PERIOD_TYPE_WEEKLY", reset),
+            ("grok-bot", 40.0, "USAGE_PERIOD_TYPE_WEEKLY", reset),
+            ("supergrok:GrokBuild", 20.0, "USAGE_PERIOD_TYPE_WEEKLY", reset),
+            ("supergrok:GrokAppBuilder", 5.0, "USAGE_PERIOD_TYPE_WEEKLY", reset),
+            ("supergrok:GrokChat", 8.0, "USAGE_PERIOD_TYPE_WEEKLY", reset),
+            ("codex:vecka", 15.0, "USAGE_PERIOD_TYPE_WEEKLY", reset),
+            ("codex:5h", 6.0, "5h", start + timedelta(hours=5)),
+        )
+        rows = [_kvot(start, kalla, pct, rst, period) for kalla, pct, period, rst in spec]
+        page = render(rows, now=start)
+        start_i = page.index("<svg class='stapel'")
+        svg = page[start_i : page.index("</svg>", start_i)]
+        self.assertIn("taklinje", svg)
+        self.assertIn(">100 %</text>", svg)
+        for name in ("SuperGrok", "Grok Bot", "Build", "AppBuilder", "Chatt", "Codex vecka", "Codex 5 h"):
+            self.assertIn(f">{name}</text>", svg)
+        self.assertIn("bar-forecast ok", svg)
+        self.assertIn("bar-forecast over", svg)
+        self.assertIn("bar-pil", svg)
+        self.assertEqual(svg.count("bar-forecast"), 6)
+        self.assertIn(".bar-nu { fill: var(--accent); }", page)
+        self.assertIn(".bar-forecast.ok { fill: var(--ok); stroke: var(--ok); }", page)
+        self.assertIn(".bar-forecast.over { fill: var(--over); stroke: var(--over); }", page)
+        self.assertIn("fill-opacity: 0.16", page)
+        self.assertLess(page.index("stapeldiagram"), page.index("<section class='now'>"))
+        self.assertLess(page.index("stapeldiagram"), page.index("Senaste 48 timmarna"))
+
 
 if __name__ == "__main__":
     unittest.main()

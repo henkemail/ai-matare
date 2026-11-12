@@ -490,6 +490,116 @@ def _aware_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+_STAPEL_MAX = 130.0
+_STAPEL_ORDNING = (
+    "supergrok",
+    "grok-bot",
+    "supergrok:GrokBuild",
+    "supergrok:GrokAppBuilder",
+    "supergrok:GrokChat",
+    "codex:vecka",
+    "codex:5h",
+)
+
+
+def _stapel_ordning(source: str) -> tuple[int, str]:
+    try:
+        return (_STAPEL_ORDNING.index(source), "")
+    except ValueError:
+        return (len(_STAPEL_ORDNING), source)
+
+
+def _stapel(rows: list[Row]) -> str:
+    """Stapel per kvot. Fylld del är läget nu, streckad del prognosen vid reset."""
+    latest: dict[str, Row] = {}
+    for row in rows:
+        if not row.ok or row.procent_anvant is None:
+            continue
+        prev = latest.get(row.kalla)
+        if prev is None or _aware(row.tid) >= _aware(prev.tid):
+            latest[row.kalla] = row
+    if not latest:
+        return ""
+    forecast = {item.kalla: item for item in prognoser(rows)}
+    sources = sorted(latest, key=_stapel_ordning)
+    count = len(sources)
+    height = 328
+    pad_l, pad_r, pad_t, pad_b = 46, 12, 20, 100
+    inner_w = WIDTH - pad_l - pad_r
+    inner_h = height - pad_t - pad_b
+    slot = inner_w / count
+    bar_w = min(40.0, slot * 0.46)
+
+    def y_of(pct: float) -> float:
+        clamped = min(max(pct, 0.0), _STAPEL_MAX)
+        return pad_t + inner_h * (1 - clamped / _STAPEL_MAX)
+
+    y_base = y_of(0.0)
+    y100 = y_of(100.0)
+    parts = [
+        "<section class='card stapeldiagram'>",
+        "<h2>Vid återställning</h2>",
+        "<p class='note'>Fylld stapel är läget nu. Den streckade delen är prognosen vid reset, "
+        "grön på eller under 100 % och röd över. Linjen är 100 %. Över 130 % kapas och får en pil.</p>",
+        f"<svg class='stapel' viewBox='0 0 {WIDTH} {height}' role='img' aria-label='Kvot och prognos vid återställning'>",
+        f"<rect class='chart-bg' x='0' y='0' width='{WIDTH}' height='{height}'/>",
+    ]
+    for index, source in enumerate(sources):
+        row = latest[source]
+        current = float(row.procent_anvant or 0)
+        item = forecast.get(source)
+        prognos = item.prognos_procent if item is not None else None
+        cx = pad_l + slot * (index + 0.5)
+        x = cx - bar_w / 2
+        y_cur = y_of(current)
+        solid_h = y_base - y_cur
+        if solid_h > 0.4:
+            parts.append(
+                f"<rect class='bar-nu' x='{x:.1f}' y='{y_cur:.1f}' width='{bar_w:.1f}' height='{solid_h:.1f}'/>"
+            )
+        if prognos is not None and prognos > min(current, _STAPEL_MAX) + 0.05:
+            y_top = y_of(prognos)
+            y_from = y_of(min(current, _STAPEL_MAX))
+            ghost_h = y_from - y_top
+            if ghost_h > 0.4:
+                farg = "ok" if prognos <= 100 + 1e-4 else "over"
+                parts.append(
+                    f"<rect class='bar-forecast {farg}' x='{x:.1f}' y='{y_top:.1f}' "
+                    f"width='{bar_w:.1f}' height='{ghost_h:.1f}'/>"
+                )
+        if prognos is not None and prognos > _STAPEL_MAX + 1e-4:
+            tip = y_of(_STAPEL_MAX)
+            parts.append(
+                f"<polygon class='bar-pil' points='{cx:.1f},{tip - 9:.1f} "
+                f"{cx - 4.5:.1f},{tip - 1:.1f} {cx + 4.5:.1f},{tip - 1:.1f}'/>"
+            )
+        if prognos is not None and prognos > _STAPEL_MAX + 1e-4:
+            prognos_text = f"↑ {_fmt_pct(prognos)}"
+        else:
+            prognos_text = None if prognos is None else _fmt_pct(prognos)
+        parts.append(
+            f"<text class='axis' x='{cx:.1f}' y='{height - 72:.1f}' text-anchor='middle'>"
+            f"{_esc(source_label(source))}</text>"
+        )
+        parts.append(
+            f"<text class='bar-varde' x='{cx:.1f}' y='{height - 52:.1f}' text-anchor='middle'>"
+            f"{_esc(_fmt_pct(current))}</text>"
+        )
+        if prognos_text is not None:
+            parts.append(
+                f"<text class='bar-varde' x='{cx:.1f}' y='{height - 32:.1f}' text-anchor='middle'>"
+                f"{_esc(prognos_text)}</text>"
+            )
+    parts.append(
+        f"<line class='taklinje' x1='{pad_l}' y1='{y100:.1f}' x2='{WIDTH - pad_r}' y2='{y100:.1f}'/>"
+    )
+    parts.append(
+        f"<text class='axis' x='{pad_l - 6}' y='{y100 + 4:.1f}' text-anchor='end'>100 %</text>"
+    )
+    parts.append("</svg></section>")
+    return "".join(parts)
+
+
 def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) -> str:
     clock = now or datetime.now(timezone.utc)
     banner = ""
@@ -542,6 +652,12 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   .dot-ok {{ fill: var(--ok); stroke: none; }}
   .dot-over {{ fill: var(--over); stroke: none; }}
   .taklinje {{ stroke: var(--tak); stroke-dasharray: 4 3; }}
+  .bar-nu {{ fill: var(--accent); }}
+  .bar-forecast {{ fill-opacity: 0.16; stroke-width: 1.5; stroke-dasharray: 4 3; }}
+  .bar-forecast.ok {{ fill: var(--ok); stroke: var(--ok); }}
+  .bar-forecast.over {{ fill: var(--over); stroke: var(--over); }}
+  .bar-pil {{ fill: var(--over); }}
+  .bar-varde {{ fill: var(--ink); font-size: 11px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
   .card {{ margin-top: 14px; overflow-x: auto; }}
   svg {{ width: 100%; height: auto; display: block; }}
   .chart-bg {{ fill: var(--chart); }}
@@ -566,6 +682,7 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   <h1>AI-kvotmätare</h1>
   <p class="lede">Lokal logg. Sidan öppnas som fil och pratar inte med någon server. Uppdaterad { _esc(generated) }.</p>
   {banner}
+  {_stapel(rows)}
   {_latest(rows, clock)}
   {_prognos_avsnitt(rows)}
   {_chart(rows, mode="timme", now=clock)}

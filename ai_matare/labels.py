@@ -4,6 +4,7 @@ from __future__ import annotations
 
 _PRODUCTS = {
     "GrokBuild": "Build",
+    "GrokAppBuilder": "AppBuilder",
     "GrokChat": "Chatt",
     "GrokImagine": "Imagine",
     "GrokVoice": "Röst",
