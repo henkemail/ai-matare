@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from ai_matare.aggregate import buckets
 from ai_matare.db import Row
-from ai_matare.prognos import Prognos, prognoser, skiljer_sig
+from ai_matare.prognos import Prognos, femtimmarsprognoser, prognoser, skiljer_sig
 from ai_matare.labels import (
     COLORS,
     DARK_COLORS,
@@ -348,15 +348,17 @@ def _latest(rows: list[Row], now: datetime) -> str:
             width = max(0.0, min(100.0, left))
             plan = plan_label(row.plan) or row.plan or ""
             age = ""
+            mattad = ""
             if source.startswith("codex:"):
                 age = f"<p class='meta'>Dataålder {_esc(format_alder(alder_sekunder(row.tid, now)))}</p>"
+                mattad = f" senast mätt kl. {_local(row.tid).strftime('%H:%M')}"
             cards.append(
                 "<article class='meter'>"
                 f"<header><h3>{_esc(source_label(source))}</h3>"
                 f"<span>{_esc(plan)}</span></header>"
                 f"<p class='big'>{_fmt_pct(left)} kvar</p>"
                 f"<div class='bar' aria-hidden='true'><span style='width:{width:.1f}%'></span></div>"
-                f"<p class='meta'>Använt {_fmt_pct(row.procent_anvant)} · återställning om {_fmt_reset(_sekunder_kvar(row, now))}</p>"
+                f"<p class='meta'>Använt {_fmt_pct(row.procent_anvant)}{mattad} · återställning om {_fmt_reset(_sekunder_kvar(row, now))}</p>"
                 f"<p class='meta'>Senast {_esc(_local(row.tid).strftime('%Y-%m-%d %H:%M'))}</p>"
                 f"{age}"
                 "</article>"
@@ -374,8 +376,8 @@ def _latest(rows: list[Row], now: datetime) -> str:
     return "<section class='now'>" + "".join(cards) + "</section>"
 
 
-def _prognos_avsnitt(rows: list[Row]) -> str:
-    found = prognoser(rows)
+def _prognos_avsnitt(rows: list[Row], now: datetime) -> str:
+    found = prognoser(rows, now)
     if not found:
         return ""
     return (
@@ -406,7 +408,10 @@ def _prognos_kort(item: Prognos) -> str:
     else:
         klass, markering = "ok", "på taket"
     reset_text = _local(item.reset_tid).strftime("%Y-%m-%d %H:%M")
-    text = f"Prognos {_fmt_pct(item.prognos_procent)} vid återställning {reset_text}."
+    mattad = ""
+    if item.kalla.startswith("codex:") and item.punkter:
+        mattad = f" senast mätt kl. {_local(item.punkter[-1][0]).strftime('%H:%M')}"
+    text = f"Prognos {_fmt_pct(item.prognos_procent)}{mattad} vid återställning {reset_text}."
     if item.prognos_48h is not None and skiljer_sig(item.prognos_procent, item.prognos_48h):
         text += f" Senaste 48 timmarna ger {_fmt_pct(item.prognos_48h)}."
     if item.over_taket and item.nar_taket is not None:
@@ -509,7 +514,7 @@ def _stapel_ordning(source: str) -> tuple[int, str]:
         return (len(_STAPEL_ORDNING), source)
 
 
-def _stapel(rows: list[Row]) -> str:
+def _stapel(rows: list[Row], now: datetime) -> str:
     """Stapel per kvot. Fylld del är läget nu, streckad del prognosen vid reset."""
     latest: dict[str, Row] = {}
     for row in rows:
@@ -520,7 +525,8 @@ def _stapel(rows: list[Row]) -> str:
             latest[row.kalla] = row
     if not latest:
         return ""
-    forecast = {item.kalla: item for item in prognoser(rows)}
+    forecast = {item.kalla: item for item in prognoser(rows, now)}
+    forecast.update({item.kalla: item for item in femtimmarsprognoser(rows, now)})
     sources = sorted(latest, key=_stapel_ordning)
     count = len(sources)
     height = 328
@@ -682,9 +688,9 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   <h1>AI-kvotmätare</h1>
   <p class="lede">Lokal logg. Sidan öppnas som fil och pratar inte med någon server. Uppdaterad { _esc(generated) }.</p>
   {banner}
-  {_stapel(rows)}
+  {_stapel(rows, clock)}
   {_latest(rows, clock)}
-  {_prognos_avsnitt(rows)}
+  {_prognos_avsnitt(rows, clock)}
   {_chart(rows, mode="timme", now=clock)}
   {_chart(rows, mode="dag", now=clock)}
   {_table(rows, "dag", "Förbrukning per dag")}

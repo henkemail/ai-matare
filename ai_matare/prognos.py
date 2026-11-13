@@ -4,6 +4,10 @@ Perioden börjar vid reset_tid minus sju dygn, med 0 % använt. Huvudprognosen
 är snittakten: senaste procent delat med tiden sedan periodstart, dragen till
 resetdatumet.
 
+Codex kommer bara från sessionsloggar. Saknas en nyare Codex-mätning antas
+användningen oförändrad, och förfluten tid räknas från periodstart till nu.
+Samma regel gäller Codex 5 h, med det fönstrets längd.
+
 Minsta kvadrat genom hela fönstret används inte som huvudprognos. Täta
 mätningar på en platå väger då tyngre än förbrukningen och lutningen blir för
 flack. Den räkningen görs bara på de senaste 48 timmarna och nämns när den
@@ -20,6 +24,7 @@ from ai_matare.db import Row
 from ai_matare.labels import source_sort_key
 
 VECKA = timedelta(days=7)
+FEM_TIMMAR = timedelta(hours=5)
 TIMMAR_48 = timedelta(hours=48)
 MIN_PUNKTER = 2
 _TAK = 100.0
@@ -48,8 +53,17 @@ def skiljer_sig(a: float, b: float) -> bool:
     return abs(a - b) / bas > _SKILJER
 
 
-def prognoser(rows: list[Row]) -> list[Prognos]:
+def prognoser(rows: list[Row], now: datetime | None = None) -> list[Prognos]:
     """En prognos per kvot som har veckofönster. Övriga källor hoppas över."""
+    return _samla(rows, now, kind="vecka")
+
+
+def femtimmarsprognoser(rows: list[Row], now: datetime | None = None) -> list[Prognos]:
+    """Codex 5 h med samma snittakt. Tom lista om fönstret saknas."""
+    return _samla(rows, now, kind="5h")
+
+
+def _samla(rows: list[Row], now: datetime | None, *, kind: str) -> list[Prognos]:
     grouped: dict[str, list[Row]] = {}
     latest: dict[str, Row] = {}
     for row in rows:
@@ -61,15 +75,27 @@ def prognoser(rows: list[Row]) -> list[Prognos]:
     found: list[Prognos] = []
     for source in sorted(latest, key=source_sort_key):
         current = latest[source]
-        if not _ar_vecka(current):
+        if kind == "vecka":
+            if not _ar_vecka(current):
+                continue
+            period = VECKA
+        elif current.kalla != "codex:5h":
             continue
+        else:
+            period = FEM_TIMMAR
         points = [row for row in grouped[source] if row.periodtyp == current.periodtyp]
         points.sort(key=lambda item: (_aware(item.tid), item.procent_anvant or 0))
-        found.append(_en_prognos(source, points))
+        found.append(_en_prognos(source, points, now=now, period=period))
     return found
 
 
-def _en_prognos(source: str, points: list[Row]) -> Prognos:
+def _en_prognos(
+    source: str,
+    points: list[Row],
+    *,
+    now: datetime | None = None,
+    period: timedelta = VECKA,
+) -> Prognos:
     if not points:
         return _tom(source, (), None)
     current = points[_index_efter_droppe(points) :]
@@ -77,17 +103,18 @@ def _en_prognos(source: str, points: list[Row]) -> Prognos:
     if reset is None:
         samples = tuple((_aware(row.tid), float(row.procent_anvant or 0)) for row in current)
         return _tom(source, samples, None)
-    period_start = reset - VECKA
+    period_start = reset - period
     current = [row for row in current if period_start <= _aware(row.tid) <= reset]
     samples = tuple((_aware(row.tid), float(row.procent_anvant or 0)) for row in current)
     if not samples:
         return _tom(source, samples, reset)
     latest_t, latest_p = samples[-1]
-    elapsed = (latest_t - period_start).total_seconds()
+    anchor = _ankare(source, latest_t, now)
+    elapsed = (anchor - period_start).total_seconds()
     if elapsed <= 0:
         return _tom(source, samples, reset)
     rate = latest_p / elapsed
-    prognos = rate * VECKA.total_seconds()
+    prognos = rate * period.total_seconds()
     over = prognos > _TAK + 1e-4
     nar = period_start + timedelta(seconds=_TAK / rate) if over and rate > 1e-12 else None
     return Prognos(
@@ -102,6 +129,16 @@ def _en_prognos(source: str, points: list[Row]) -> Prognos:
         prognos_48h=_prognos_48h(samples, reset),
         period_start=period_start,
     )
+
+
+def _ankare(source: str, latest_t: datetime, now: datetime | None) -> datetime:
+    """Codex utan nyare mätning står stilla. Tiden går ändå vidare till nu."""
+    if now is None or not source.startswith("codex:"):
+        return latest_t
+    clock = _aware(now)
+    if clock > latest_t:
+        return clock
+    return latest_t
 
 
 def _tom(source: str, samples: tuple[tuple[datetime, float], ...], reset: datetime | None) -> Prognos:

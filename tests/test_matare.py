@@ -26,7 +26,7 @@ from ai_matare.db import Row, connect, insert_row, load_rows  # noqa: E402
 from ai_matare.grok_auth import load_credential  # noqa: E402
 from ai_matare.grok_usage import parse_billing  # noqa: E402
 from ai_matare.labels import COLORS, DARK_COLORS, UNKNOWN_DARK, UNKNOWN_LIGHT  # noqa: E402
-from ai_matare.prognos import prognoser  # noqa: E402
+from ai_matare.prognos import femtimmarsprognoser, prognoser  # noqa: E402
 from ai_matare.redact import redact  # noqa: E402
 from ai_matare.report import DARK_THEME, LIGHT_THEME, favicon_href, render  # noqa: E402
 from matare import main  # noqa: E402
@@ -829,6 +829,43 @@ class PrognosTest(unittest.TestCase):
         self.assertIn("fill-opacity: 0.16", page)
         self.assertLess(page.index("stapeldiagram"), page.index("<section class='now'>"))
         self.assertLess(page.index("stapeldiagram"), page.index("Senaste 48 timmarna"))
+
+    def test_codex_gammal_matning_raknas_till_nu(self) -> None:
+        """5 % kl. 15:22, periodstart 07:01, nu 21:00, 168 h ger ungefär 60 %."""
+        dag = datetime(2026, 11, 13, tzinfo=timezone.utc)
+        start = dag.replace(hour=7, minute=1)
+        matt = dag.replace(hour=15, minute=22)
+        now = dag.replace(hour=21, minute=0)
+        reset = start + timedelta(hours=168)
+        rows = [_kvot(matt, "codex:vecka", 5, reset, "USAGE_PERIOD_TYPE_WEEKLY")]
+        item = prognoser(rows, now)[0]
+        elapsed = (now - start).total_seconds()
+        vantat = 5.0 * timedelta(hours=168).total_seconds() / elapsed
+        self.assertAlmostEqual(vantat, 60.0, delta=1.0)
+        self.assertAlmostEqual(item.prognos_procent or 0, vantat, places=4)
+        self.assertEqual(item.period_start, start)
+        self.assertFalse(item.over_taket)
+        page = render(rows, now=now)
+        klock = matt.astimezone().strftime("%H:%M")
+        self.assertIn(f"senast mätt kl. {klock}", page)
+        self.assertIn(f"{vantat:.1f}".replace(".", ",") + " %", page)
+
+        reset_5 = start + timedelta(hours=5)
+        matt_5 = dag.replace(hour=8, minute=1)
+        now_5 = dag.replace(hour=10, minute=1)
+        rows_5 = [_kvot(matt_5, "codex:5h", 10, reset_5, "5h")]
+        item_5 = femtimmarsprognoser(rows_5, now_5)[0]
+        elapsed_5 = (now_5 - start).total_seconds()
+        vantat_5 = 10.0 * timedelta(hours=5).total_seconds() / elapsed_5
+        self.assertAlmostEqual(item_5.prognos_procent or 0, vantat_5, places=4)
+        page_5 = render(rows_5, now=now_5)
+        self.assertIn(f"senast mätt kl. {matt_5.astimezone().strftime('%H:%M')}", page_5)
+        self.assertNotIn("Veckoprognos", page_5)
+
+        grok = [_kvot(matt, "supergrok", 5, reset, "USAGE_PERIOD_TYPE_WEEKLY")]
+        gammal = 5.0 * timedelta(hours=168).total_seconds() / (matt - start).total_seconds()
+        self.assertGreater(gammal, 100)
+        self.assertAlmostEqual(prognoser(grok, now)[0].prognos_procent or 0, gammal, places=4)
 
 
 if __name__ == "__main__":
