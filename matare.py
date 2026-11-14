@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import signal
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,8 +19,30 @@ from ai_matare.labels import source_label, source_sort_key  # noqa: E402
 from ai_matare.report import alder_sekunder, format_alder, write_html  # noqa: E402
 
 
+# Övre gräns för en hel mätomgång. Varje anrop har egen tidsgräns, men t.ex.
+# DNS-uppslag saknar det. Då avbryts omgången hellre än att den hänger.
+SAMLA_MAX_SEKUNDER = 120
+
+
+class _Tidsgrans(Exception):
+    pass
+
+
+def _avbryt(_signum, _frame) -> None:  # noqa: ANN001
+    raise _Tidsgrans()
+
+
 def _cmd_samla(_: argparse.Namespace) -> int:
-    notes = samla(db_path=default_db_path(), html_path=default_html_path())
+    previous = signal.signal(signal.SIGALRM, _avbryt)
+    signal.alarm(SAMLA_MAX_SEKUNDER)
+    try:
+        notes = samla(db_path=default_db_path(), html_path=default_html_path())
+    except _Tidsgrans:
+        print(f"Mätomgången avbröts efter {SAMLA_MAX_SEKUNDER} s (tidsgräns). Inget sparades.", file=sys.stderr)
+        return 3
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
     for line in notes:
         print(line)
     print(f"Databas: {default_db_path()}")

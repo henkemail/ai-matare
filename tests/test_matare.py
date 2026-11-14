@@ -454,7 +454,11 @@ class CodexInsamlingTest(unittest.TestCase):
             self.assertIn("Codex 5 h", page)
             self.assertIn("Codex vecka", page)
             self.assertIn("Dataålder 2 h 5 min", page)
-            self.assertIn("96,0 % kvar", page)
+            # 5 h-fönstret i loggen återställdes före "nu", så siffran gäller inte längre.
+            self.assertIn("Ingen mätning i aktuellt fönster", page)
+            self.assertNotIn("96,0 % kvar", page)
+            self.assertIn("81,0 % kvar", page)
+            self.assertIn("Endast Codex CLI, kan underskatta", page)
             self.assertNotIn("Codex: ingen data än", page)
             self.assertNotIn(secret, page)
 
@@ -817,7 +821,7 @@ class PrognosTest(unittest.TestCase):
         svg = page[start_i : page.index("</svg>", start_i)]
         self.assertIn("taklinje", svg)
         self.assertIn(">100 %</text>", svg)
-        for name in ("SuperGrok", "Grok Bot", "Build", "AppBuilder", "Chatt", "Codex vecka", "Codex 5 h"):
+        for name in ("SuperGrok", "Grok Bot", "Build", "App Builder", "Chatt", "Codex vecka", "Codex 5 h"):
             self.assertIn(f">{name}</text>", svg)
         self.assertIn("bar-forecast ok", svg)
         self.assertIn("bar-forecast over", svg)
@@ -867,6 +871,158 @@ class PrognosTest(unittest.TestCase):
         self.assertGreater(gammal, 100)
         self.assertAlmostEqual(prognoser(grok, now)[0].prognos_procent or 0, gammal, places=4)
 
+
+
+class AllaDelposterTest(unittest.TestCase):
+    def test_totalen_tas_fran_api_och_alla_delposter_kommer_med(self) -> None:
+        snap = parse_billing(
+            {
+                "config": {
+                    "creditUsagePercent": 10.0,
+                    "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "end": "2026-11-17T07:25:36Z"},
+                    "productUsage": [
+                        {"product": "GrokImagine", "usagePercent": 5.0},
+                        {"product": "GrokBuild", "usagePercent": 4.0},
+                        {"product": "GrokAppBuilder", "usagePercent": 1.0},
+                        {"product": "GrokChat"},
+                        {"product": "GrokNyTjanst", "usagePercent": 0.5},
+                    ],
+                }
+            }
+        )
+        self.assertEqual(snap.used_percent, 10.0)
+        self.assertEqual(
+            [item.product for item in snap.products],
+            ["GrokImagine", "GrokBuild", "GrokAppBuilder", "GrokNyTjanst", "GrokChat"],
+        )
+
+    def test_summa_av_alla_delposter_om_totalen_saknas(self) -> None:
+        snap = parse_billing(
+            {
+                "config": {
+                    "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "end": "2026-11-17T07:25:36Z"},
+                    "productUsage": [
+                        {"product": "GrokBuild", "usagePercent": 4},
+                        {"product": "GrokImagine", "usagePercent": 3},
+                        {"product": "GrokAppBuilder", "usagePercent": 1},
+                    ],
+                }
+            }
+        )
+        self.assertEqual(snap.used_percent, 8.0)
+
+    def test_namn_for_kanda_och_okanda_nycklar(self) -> None:
+        from ai_matare.labels import source_label
+
+        self.assertEqual(source_label("supergrok:GrokImagine"), "Imagine")
+        self.assertEqual(source_label("supergrok:GrokAppBuilder"), "App Builder")
+        self.assertEqual(source_label("supergrok:GrokNyTjanst"), "Ny Tjanst")
+        self.assertEqual(source_label("supergrok:video_studio"), "video studio")
+
+    def test_rapport_visar_alla_delar_och_summan(self) -> None:
+        now = datetime(2026, 11, 14, 14, 0, tzinfo=timezone.utc)
+        reset = datetime(2026, 11, 17, 7, 25, tzinfo=timezone.utc)
+        week = "USAGE_PERIOD_TYPE_WEEKLY"
+        gammal = now - timedelta(hours=1)
+        rows = [
+            _kvot(gammal, "supergrok", 5, reset, week),
+            _kvot(gammal, "supergrok:GrokGammal", 5, reset, week),
+            _kvot(now, "supergrok", 10, reset, week),
+            _kvot(now, "supergrok:GrokImagine", 5, reset, week),
+            _kvot(now, "supergrok:GrokBuild", 4, reset, week),
+            _kvot(now, "supergrok:GrokAppBuilder", 1, reset, week),
+            _kvot(now, "supergrok:GrokNyTjanst", 0, reset, week),
+        ]
+        page = render(rows, now=now)
+        self.assertIn("Delar: ", page)
+        self.assertIn("Imagine 5,0 %", page)
+        self.assertIn("Ny Tjanst 0,0 %", page)
+        self.assertIn("= 10,0 %", page)
+        start_i = page.index("<svg class='stapel'")
+        svg = page[start_i : page.index("</svg>", start_i)]
+        for name in ("SuperGrok", "Imagine", "Build", "App Builder", "Ny Tjanst"):
+            self.assertIn(f">{name}</text>", svg)
+        # En delpost som inte kom med i senaste svaret visas inte längre.
+        self.assertNotIn("Gammal", svg)
+        self.assertNotIn("Gammal", page.split("<section class='now'>", 1)[1].split("</section>", 1)[0])
+
+
+class UtgangetFonsterTest(unittest.TestCase):
+    def test_codex_5h_efter_aterstallning_ar_okant(self) -> None:
+        matt = datetime(2026, 11, 12, 14, 22, tzinfo=timezone.utc)
+        now = datetime(2026, 11, 14, 14, 0, tzinfo=timezone.utc)
+        rows = [
+            _kvot(matt, "codex:5h", 6, matt + timedelta(hours=4), "5h"),
+            _kvot(matt, "codex:vecka", 5, datetime(2026, 11, 19, 6, 1, tzinfo=timezone.utc), "USAGE_PERIOD_TYPE_WEEKLY"),
+        ]
+        page = render(rows, now=now)
+        self.assertIn("Ingen mätning i aktuellt fönster", page)
+        self.assertNotIn("94,0 % kvar", page)
+        self.assertNotIn("återställning om nu", page)
+        self.assertIn("95,0 % kvar", page)
+        self.assertIn("Endast Codex CLI, kan underskatta", page)
+        item_5 = femtimmarsprognoser(rows, now)[0]
+        self.assertTrue(item_5.utgangen)
+        self.assertIsNone(item_5.prognos_procent)
+        vecka = prognoser(rows, now)[0]
+        self.assertFalse(vecka.utgangen)
+        self.assertIsNotNone(vecka.prognos_procent)
+        start_i = page.index("<svg class='stapel'")
+        svg = page[start_i : page.index("</svg>", start_i)]
+        self.assertIn(">okänt</text>", svg)
+
+
+class TidsgransTest(unittest.TestCase):
+    def test_nyckelring_som_hanger_ger_fel_inte_hang(self) -> None:
+        import ai_matare.bot_auth as bot_auth
+
+        original = bot_auth.subprocess.run
+
+        def hanger(*args, **kwargs):  # noqa: ANN001
+            self.assertIn("timeout", kwargs)
+            raise subprocess.TimeoutExpired(cmd="security", timeout=kwargs["timeout"])
+
+        bot_auth.subprocess.run = hanger
+        try:
+            with self.assertRaises(bot_auth.BotAuthError) as ctx:
+                bot_auth._security_read("tjanst", "konto")
+        finally:
+            bot_auth.subprocess.run = original
+        self.assertIn("tidsgräns", str(ctx.exception))
+
+    def test_samla_haller_inte_las_under_natanrop(self) -> None:
+        import ai_matare.collect as collect
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "matare.sqlite"
+            connect(db_path).close()
+            sag: list[bool] = []
+
+            def grok(conn, now, *, auth_path=None):  # noqa: ANN001
+                other = connect(db_path)
+                try:
+                    other.execute("BEGIN IMMEDIATE")
+                    other.rollback()
+                    sag.append(True)
+                finally:
+                    other.close()
+                insert_row(conn, tid=now, kalla="supergrok", procent_anvant=10.0,
+                           aterstallning_tid=None, plan=None, periodtyp=None, ok=True, fel=None)
+                return ["SuperGrok: 10.0 % använt"]
+
+            orig_grok, orig_bot = collect.collect_grok, collect.collect_bot
+            collect.collect_grok = grok
+            collect.collect_bot = lambda conn, now: []
+            try:
+                collect.samla(db_path=db_path, html_path=Path(tmp) / "r.html", sessions_dir=Path(tmp) / "saknas")
+            finally:
+                collect.collect_grok, collect.collect_bot = orig_grok, orig_bot
+            self.assertEqual(sag, [True])
+            conn = connect(db_path)
+            try:
+                self.assertEqual([row.kalla for row in load_rows(conn)], ["supergrok"])
+            finally:
+                conn.close()
 
 if __name__ == "__main__":
     unittest.main()

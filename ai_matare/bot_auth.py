@@ -20,6 +20,9 @@ BOT_SERVICE = "Grok Bot Safe Storage"
 BOT_ACCOUNT = "Grok Bot Key"
 REFRESH_URL = "https://api2.cursor.sh/auth/exchange_user_api_key"
 REFRESH_SKEW = timedelta(minutes=5)
+# Nyckelringen kan vänta på en behörighetsruta som ingen ser (launchd, ssh).
+# Utan gräns hänger hela mätomgången då.
+SUBPROCESS_TIMEOUT = 10
 
 
 class BotAuthError(Exception):
@@ -44,7 +47,11 @@ def _security_read(service: str, account: str) -> str:
             ],
             check=False,
             capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=SUBPROCESS_TIMEOUT,
         )
+    except subprocess.TimeoutExpired:
+        raise BotAuthError("nyckelringen svarade inte (tidsgräns, väntar den på en behörighetsruta?)") from None
     except OSError as exc:
         raise BotAuthError("nyckelringen går inte att läsa på den här datorn") from exc
     if proc.returncode != 0:
@@ -72,7 +79,11 @@ def _security_write(account: str, value: str) -> None:
             ],
             check=False,
             capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=SUBPROCESS_TIMEOUT,
         )
+    except subprocess.TimeoutExpired:
+        raise BotAuthError("nyckelringen svarade inte vid sparning (tidsgräns)") from None
     except OSError as exc:
         raise BotAuthError("kunde inte spara förnyad Bot-token") from exc
     if proc.returncode != 0:
@@ -131,7 +142,10 @@ def decrypt_safe_storage(encrypted_b64: str, password: str) -> str:
             input=ciphertext,
             check=False,
             capture_output=True,
+            timeout=SUBPROCESS_TIMEOUT,
         )
+    except subprocess.TimeoutExpired:
+        raise BotAuthError("openssl svarade inte (tidsgräns)") from None
     except OSError as exc:
         raise BotAuthError("openssl saknas, kan inte läsa Grok Bot") from exc
     if proc.returncode != 0 or not proc.stdout:

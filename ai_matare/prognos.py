@@ -8,6 +8,10 @@ Codex kommer bara från sessionsloggar. Saknas en nyare Codex-mätning antas
 användningen oförändrad, och förfluten tid räknas från periodstart till nu.
 Samma regel gäller Codex 5 h, med det fönstrets längd.
 
+Har fönstret redan återställts sedan senaste mätningen finns ingen mätning i
+det aktuella fönstret. Då görs ingen prognos (utgangen=True) i stället för att
+gamla siffror dras vidare.
+
 Minsta kvadrat genom hela fönstret används inte som huvudprognos. Täta
 mätningar på en platå väger då tyngre än förbrukningen och lutningen blir för
 flack. Den räkningen görs bara på de senaste 48 timmarna och nämns när den
@@ -43,6 +47,7 @@ class Prognos:
     over_taket: bool
     prognos_48h: float | None = None
     period_start: datetime | None = None
+    utgangen: bool = False
 
 
 def skiljer_sig(a: float, b: float) -> bool:
@@ -103,6 +108,9 @@ def _en_prognos(
     if reset is None:
         samples = tuple((_aware(row.tid), float(row.procent_anvant or 0)) for row in current)
         return _tom(source, samples, None)
+    if now is not None and _aware(now) >= reset:
+        samples = tuple((_aware(row.tid), float(row.procent_anvant or 0)) for row in current)
+        return Prognos(source, samples, reset, None, None, None, None, False, utgangen=True)
     period_start = reset - period
     current = [row for row in current if period_start <= _aware(row.tid) <= reset]
     samples = tuple((_aware(row.tid), float(row.procent_anvant or 0)) for row in current)

@@ -55,7 +55,8 @@ def default_html_path() -> Path:
 
 def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+    # Vänta högst 15 s på en annan körning som skriver, i stället för att hänga.
+    conn = sqlite3.connect(path, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
     os.chmod(path, 0o600)

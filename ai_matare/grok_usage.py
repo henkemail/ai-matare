@@ -84,6 +84,22 @@ def _parse_date(value: Any) -> datetime | None:
     return dt
 
 
+def _parse_products(raw_products: Any) -> list[ProductUsage]:
+    """Alla delposter API:t skickar, oavsett namn. Saknad procent betyder 0."""
+    products: list[ProductUsage] = []
+    if not isinstance(raw_products, list):
+        return products
+    for item in raw_products:
+        if not isinstance(item, dict) or not isinstance(item.get("product"), str):
+            continue
+        name = item["product"].strip()
+        if not name:
+            continue
+        products.append(ProductUsage(product=name, usage_percent=_number(item.get("usagePercent")) or 0.0))
+    products.sort(key=lambda row: row.usage_percent, reverse=True)
+    return products
+
+
 def parse_billing(payload: Any) -> UsageSnapshot:
     if not isinstance(payload, dict):
         raise GrokUsageError("oväntat kvotsvar")
@@ -105,7 +121,12 @@ def parse_billing(payload: Any) -> UsageSnapshot:
     if period_end is None:
         period_end = _parse_date(config.get("billingPeriodEnd"))
 
+    products = _parse_products(config.get("productUsage"))
+
+    # Totalen tas direkt från API:t. Saknas den används summan av alla delposter.
     percent = _number(config.get("creditUsagePercent"))
+    if percent is None and products:
+        percent = min(100.0, sum(item.usage_percent for item in products))
     if percent is None:
         if period_start is not None or period_end is not None or current is not None:
             percent = 0.0
@@ -119,20 +140,6 @@ def parse_billing(payload: Any) -> UsageSnapshot:
                 percent = min(100.0, used / monthly * 100.0)
             else:
                 raise GrokUsageError("kvotsvaret saknar användningsprocent")
-
-    products: list[ProductUsage] = []
-    raw_products = config.get("productUsage")
-    if isinstance(raw_products, list):
-        for item in raw_products:
-            if not isinstance(item, dict) or not isinstance(item.get("product"), str):
-                continue
-            products.append(
-                ProductUsage(
-                    product=item["product"],
-                    usage_percent=_number(item.get("usagePercent")) or 0.0,
-                )
-            )
-        products.sort(key=lambda row: row.usage_percent, reverse=True)
 
     return UsageSnapshot(
         used_percent=percent,

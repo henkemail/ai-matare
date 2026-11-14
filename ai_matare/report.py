@@ -193,6 +193,54 @@ def _sekunder_kvar(row: Row, now: datetime) -> int | None:
     return int((_aware(row.aterstallning_tid) - _aware(now)).total_seconds())
 
 
+CODEX_NOT = (
+    "Endast Codex CLI, kan underskatta: siffran uppdateras bara när Codex CLI körs, "
+    "så Hermes användning av samma ChatGPT-kvot däremellan syns inte."
+)
+UTGANGEN_NOT = "Ingen mätning i aktuellt fönster"
+
+
+def _utgangen(row: Row, now: datetime) -> bool:
+    """Sant när kvotfönstret har återställts efter mätningen. Siffran gäller då inte längre."""
+    kvar = _sekunder_kvar(row, now)
+    if row.aterstallning_tid is None and row.sekunder_till_aterstallning is not None:
+        kvar = int(
+            (_aware(row.tid) + timedelta(seconds=int(row.sekunder_till_aterstallning)) - _aware(now)).total_seconds()
+        )
+    return kvar is not None and kvar <= 0
+
+
+def _senaste_per_kalla(rows: list[Row], *, bara_ok: bool) -> dict[str, Row]:
+    """Senaste raden per källa. Delposter som inte kom med i senaste SuperGrok-svaret tas bort."""
+    latest: dict[str, Row] = {}
+    for row in rows:
+        if bara_ok and (not row.ok or row.procent_anvant is None):
+            continue
+        prev = latest.get(row.kalla)
+        if prev is None or _aware(row.tid) >= _aware(prev.tid):
+            latest[row.kalla] = row
+    total = latest.get("supergrok")
+    if total is not None:
+        for source in [key for key in latest if key.startswith("supergrok:")]:
+            if _aware(latest[source].tid) < _aware(total.tid):
+                del latest[source]
+    return latest
+
+
+def _delar_text(latest: dict[str, Row]) -> str:
+    """Alla SuperGrok-delposter som API:t gav, och deras summa."""
+    parts = [
+        latest[source]
+        for source in sorted(latest, key=source_sort_key)
+        if source.startswith("supergrok:") and latest[source].ok and latest[source].procent_anvant is not None
+    ]
+    if not parts:
+        return ""
+    terms = " + ".join(f"{source_label(row.kalla)} {_fmt_pct(row.procent_anvant)}" for row in parts)
+    summa = sum(float(row.procent_anvant or 0) for row in parts)
+    return f"Delar: {terms} = {_fmt_pct(summa)}"
+
+
 def _har_codex(rows: list[Row]) -> bool:
     return any(row.kalla.startswith("codex:") and row.ok and row.procent_anvant is not None for row in rows)
 
@@ -331,9 +379,7 @@ def _table(rows: list[Row], kind: str, heading: str) -> str:
 
 
 def _latest(rows: list[Row], now: datetime) -> str:
-    latest: dict[str, Row] = {}
-    for row in rows:
-        latest[row.kalla] = row
+    latest = _senaste_per_kalla(rows, bara_ok=False)
     if not latest:
         return (
             "<section class='card'><h2>Just nu</h2>"
@@ -343,12 +389,31 @@ def _latest(rows: list[Row], now: datetime) -> str:
     cards = []
     for source in sorted(latest, key=source_sort_key):
         row = latest[source]
+        codex_not = f"<p class='meta'>{_esc(CODEX_NOT)}</p>" if source.startswith("codex:") else ""
+        if row.ok and row.procent_anvant is not None and _utgangen(row, now):
+            cards.append(
+                "<article class='meter meter-bad'>"
+                f"<header><h3>{_esc(source_label(source))}</h3></header>"
+                "<p class='big'>Okänt läge</p>"
+                "<div class='bar' aria-hidden='true'><span style='width:0%'></span></div>"
+                f"<p class='meta'>{_esc(UTGANGEN_NOT)}. Senast {_fmt_pct(row.procent_anvant)} använt "
+                f"den {_esc(_local(row.tid).strftime('%Y-%m-%d'))} kl. {_esc(_local(row.tid).strftime('%H:%M'))}, "
+                "fönstret har återställts sedan dess.</p>"
+                f"{codex_not}"
+                "</article>"
+            )
+            continue
         if row.ok and row.procent_anvant is not None:
             left = max(0.0, 100.0 - float(row.procent_anvant))
             width = max(0.0, min(100.0, left))
             plan = plan_label(row.plan) or row.plan or ""
             age = ""
             mattad = ""
+            delar = ""
+            if source == "supergrok":
+                text = _delar_text(latest)
+                if text:
+                    delar = f"<p class='meta delar'>{_esc(text)}</p>"
             if source.startswith("codex:"):
                 age = f"<p class='meta'>Dataålder {_esc(format_alder(alder_sekunder(row.tid, now)))}</p>"
                 mattad = f" senast mätt kl. {_local(row.tid).strftime('%H:%M')}"
@@ -360,7 +425,9 @@ def _latest(rows: list[Row], now: datetime) -> str:
                 f"<div class='bar' aria-hidden='true'><span style='width:{width:.1f}%'></span></div>"
                 f"<p class='meta'>Använt {_fmt_pct(row.procent_anvant)}{mattad} · återställning om {_fmt_reset(_sekunder_kvar(row, now))}</p>"
                 f"<p class='meta'>Senast {_esc(_local(row.tid).strftime('%Y-%m-%d %H:%M'))}</p>"
+                f"{delar}"
                 f"{age}"
+                f"{codex_not}"
                 "</article>"
             )
         else:
@@ -394,6 +461,15 @@ def _prognos_avsnitt(rows: list[Row], now: datetime) -> str:
 
 def _prognos_kort(item: Prognos) -> str:
     namn = _esc(source_label(item.kalla))
+    codex_not = f"<p class='meta'>{_esc(CODEX_NOT)}</p>" if item.kalla.startswith("codex:") else ""
+    if item.utgangen:
+        return (
+            "<article class='forecast'>"
+            f"<header><h3>{namn}</h3></header>"
+            f"<p class='meta'>{_esc(UTGANGEN_NOT)}, ingen prognos.</p>"
+            f"{codex_not}"
+            "</article>"
+        )
     if item.prognos_procent is None or item.reset_tid is None or item.linje_vid_start is None:
         return (
             "<article class='forecast'>"
@@ -422,6 +498,7 @@ def _prognos_kort(item: Prognos) -> str:
         f"<article class='forecast {klass}'>"
         f"<header><h3>{namn}</h3><span class='pill'>{markering}</span></header>"
         f"<p class='meta'>{_esc(text)}</p>"
+        f"{codex_not}"
         f"{_prognos_svg(item)}"
         "</article>"
     )
@@ -496,33 +573,19 @@ def _aware_utc(dt: datetime) -> datetime:
 
 
 _STAPEL_MAX = 130.0
-_STAPEL_ORDNING = (
-    "supergrok",
-    "grok-bot",
-    "supergrok:GrokBuild",
-    "supergrok:GrokAppBuilder",
-    "supergrok:GrokChat",
-    "codex:vecka",
-    "codex:5h",
-)
-
-
 def _stapel_ordning(source: str) -> tuple[int, str]:
-    try:
-        return (_STAPEL_ORDNING.index(source), "")
-    except ValueError:
-        return (len(_STAPEL_ORDNING), source)
+    """SuperGrok, alla dess delposter (även nya), Grok Bot, Codex vecka, Codex 5 h."""
+    if source == "supergrok":
+        return (0, "")
+    if source.startswith("supergrok:"):
+        return (1, source_label(source).lower())
+    fast = {"grok-bot": 2, "codex:vecka": 3, "codex:5h": 4}
+    return (fast.get(source, 5), source)
 
 
 def _stapel(rows: list[Row], now: datetime) -> str:
     """Stapel per kvot. Fylld del är läget nu, streckad del prognosen vid reset."""
-    latest: dict[str, Row] = {}
-    for row in rows:
-        if not row.ok or row.procent_anvant is None:
-            continue
-        prev = latest.get(row.kalla)
-        if prev is None or _aware(row.tid) >= _aware(prev.tid):
-            latest[row.kalla] = row
+    latest = _senaste_per_kalla(rows, bara_ok=True)
     if not latest:
         return ""
     forecast = {item.kalla: item for item in prognoser(rows, now)}
@@ -552,9 +615,10 @@ def _stapel(rows: list[Row], now: datetime) -> str:
     ]
     for index, source in enumerate(sources):
         row = latest[source]
-        current = float(row.procent_anvant or 0)
+        utgangen = _utgangen(row, now)
+        current = 0.0 if utgangen else float(row.procent_anvant or 0)
         item = forecast.get(source)
-        prognos = item.prognos_procent if item is not None else None
+        prognos = item.prognos_procent if item is not None and not utgangen else None
         cx = pad_l + slot * (index + 0.5)
         x = cx - bar_w / 2
         y_cur = y_of(current)
@@ -589,7 +653,7 @@ def _stapel(rows: list[Row], now: datetime) -> str:
         )
         parts.append(
             f"<text class='bar-varde' x='{cx:.1f}' y='{height - 52:.1f}' text-anchor='middle'>"
-            f"{_esc(_fmt_pct(current))}</text>"
+            f"{_esc('okänt' if utgangen else _fmt_pct(current))}</text>"
         )
         if prognos_text is not None:
             parts.append(

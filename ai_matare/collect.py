@@ -22,6 +22,25 @@ def _lock(conn) -> None:
     conn.execute("BEGIN IMMEDIATE")
 
 
+class _Buffert:
+    """Samlar rader i minnet medan nätanropen pågår.
+
+    Förut låstes databasen före nätanropen. Hängde ett anrop (nätverk eller
+    nyckelringen) stod låset kvar och nästa körning fick "database is locked".
+    Nu hålls skrivlåset bara när raderna skrivs.
+    """
+
+    def __init__(self) -> None:
+        self.anrop: list[tuple[str, tuple]] = []
+
+    def execute(self, sql: str, params: tuple = ()) -> None:
+        self.anrop.append((sql, tuple(params)))
+
+    def skriv_till(self, conn) -> None:
+        for sql, params in self.anrop:
+            conn.execute(sql, params)
+
+
 def collect_grok(conn, now: datetime, *, auth_path: Path | None = None) -> list[str]:
     notes: list[str] = []
     try:
@@ -254,11 +273,14 @@ def samla(
     sessions_dir: Path | None = None,
 ) -> list[str]:
     clock = now or datetime.now(timezone.utc)
+    # Nätanrop och nyckelring först, utan lås på databasen.
+    buffert = _Buffert()
+    notes = collect_grok(buffert, clock, auth_path=auth_path)
+    notes.extend(collect_bot(buffert, clock))
     conn = connect(db_path)
     try:
         _lock(conn)
-        notes = collect_grok(conn, clock, auth_path=auth_path)
-        notes.extend(collect_bot(conn, clock))
+        buffert.skriv_till(conn)
         notes.extend(collect_codex(conn, clock, sessions_dir=sessions_dir))
         conn.commit()
         rows = load_rows(conn)

@@ -13,8 +13,8 @@ Se [NOTICE.md](NOTICE.md).
 
 | Källa | Hur |
 | --- | --- |
-| SuperGrok, totalt | `GET https://cli-chat-proxy.grok.com/v1/billing?format=credits` med token från `~/.grok/auth.json` |
-| Build, Chatt och övriga produkter | samma svar, fältet `productUsage`, en rad per produkt om API:t skickar den |
+| SuperGrok, totalt | `GET https://cli-chat-proxy.grok.com/v1/billing?format=credits` med token från `~/.grok/auth.json`. Totalen är fältet `creditUsagePercent`; saknas det används summan av alla delposter |
+| Build, Imagine, App Builder, Chatt och övriga produkter | samma svar, fältet `productUsage`, en rad per produkt som API:t skickar. Nya produkter visas utan kodändring; `labels.py` ger bara snyggare namn, annars härleds namnet ur nyckeln |
 | Grok Bot, totalt | `POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus` |
 | Codex, 5 h och vecka | Senaste `token_count` med `rate_limits` i `~/.codex/sessions`. Ingen auth-fil och inget nätanrop. |
 
@@ -131,6 +131,8 @@ och ska inte committas.
 - Om procenten faller mer än en enhet räknas det som en återställning, inte som negativ förbrukning
 - Olika källor är olika potter. Lägg inte ihop SuperGrok, Grok Bot och Codex
 - Codex visar dataålder, tiden sedan loggens tidsstämpel. Utan data står det "Codex: ingen data än"
+- SuperGrok-kortet listar alla delposter från senaste svaret och deras summa. Delposter som inte kom med i senaste svaret visas inte längre
+- Har en kvots fönster återställts efter senaste mätningen (t.ex. Codex 5 h) står det "Ingen mätning i aktuellt fönster", stapeln visar "okänt" och ingen prognos görs
 - Sidan följer systemets ljusa eller mörka läge via `prefers-color-scheme` och CSS-variabler. Båda lägena är läsbara
 - Ikonen i bokmärkesfältet är en inbäddad SVG-mätare. Ingen extern fil och inget nätanrop
 - Överst: en stapel per kvot. Fylld del är läget nu, och en svag streckad del är prognosen vid reset när den finns. Vågrät linje vid 100 %. Prognosdelen är grön på eller under taket, röd över. Över 130 % kapas med pil och etikett. Inline-SVG, färger via CSS-variablerna
@@ -151,8 +153,14 @@ Det skriver bara i `.demo/` och rör inte den riktiga databasen. Märkt exempeld
 python3 -m unittest discover -s tests
 ```
 
+## Tidsgränser
+
+En mätomgång ska aldrig hänga. Nätanrop har 12–20 s tidsgräns, nyckelringen (`security`) och `openssl` 10 s, SQLite väntar högst 15 s på lås och hela `samla` avbryts efter 120 s. Nätanrop och nyckelring körs innan databasen låses, så en långsam källa blockerar inte nästa körning.
+
 ## Codex
 
 `python3 matare.py samla` läser senaste kvoten i `~/.codex/sessions` och sparar två källor när loggen har båda: `Codex 5 h` och `Codex vecka`. Siffrorna är `used_percent`, `resets_at` och radens tidsstämpel.
+
+Codex-rutorna märks "Endast Codex CLI, kan underskatta". ChatGPT-kvoten delas med Hermes (GPT-modeller), och den användningen syns inte i Codex-loggarna. Ingen godkänd automatisk källa för hela kontots användning finns: den enda är `wham/usage` med token ur `~/.codex/auth.json`, och båda är förbjudna här.
 
 Det inofficiella anropet `chatgpt.com/backend-api/wham/usage` är medvetet inte inkopplat. Saknas en loggrad går det att mata in procenten för hand med `codex-manuell`. Den reserven har ingen återställningstid, så veckoprognosen visar då "för lite data" tills en logg har gett ett resetdatum.
