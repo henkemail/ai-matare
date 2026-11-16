@@ -183,6 +183,24 @@ def _fmt_reset(seconds: int | None) -> str:
     return f"{mins} min"
 
 
+def format_tid_kvar(sekunder: float | None) -> str:
+    """Kort tid kvar till återställning: '1d 4h', '5h 20m' eller '38m'.
+
+    Minst ett dygn visas som dagar och timmar, annars timmar och minuter,
+    annars minuter. Saknas tiden, eller är den 0 eller redan passerad, blir det '–'.
+    """
+    if sekunder is None or sekunder <= 0:
+        return "–"
+    minuter = int(sekunder // 60)
+    if minuter < 60:
+        return f"{minuter}m"
+    timmar, minuter = divmod(minuter, 60)
+    if timmar < 24:
+        return f"{timmar}h {minuter}m"
+    dygn, timmar = divmod(timmar, 24)
+    return f"{dygn}d {timmar}h"
+
+
 def _local(dt: datetime) -> datetime:
     return _aware(dt).astimezone()
 
@@ -573,6 +591,40 @@ def _aware_utc(dt: datetime) -> datetime:
 
 
 _STAPEL_MAX = 130.0
+
+
+def _reset_tid_rad(row: Row) -> datetime | None:
+    if row.aterstallning_tid is not None:
+        return _aware(row.aterstallning_tid)
+    if row.sekunder_till_aterstallning is None:
+        return None
+    return _aware(row.tid) + timedelta(seconds=int(row.sekunder_till_aterstallning))
+
+
+def _stapel_reset(row: Row, latest: dict[str, Row]) -> datetime | None:
+    """Egen återställningstid. Delkvot utan resets_at ärver SuperGroks."""
+    if row.aterstallning_tid is not None:
+        return _aware(row.aterstallning_tid)
+    if row.kalla.startswith("supergrok:"):
+        parent = latest.get("supergrok")
+        if parent is not None:
+            inherited = _reset_tid_rad(parent)
+            if inherited is not None:
+                return inherited
+    return _reset_tid_rad(row)
+
+
+def _stapel_kvar(row: Row, latest: dict[str, Row], now: datetime, utgangen: bool) -> str:
+    """Tid kvar från rapportens genereringstid. Utgånget fönster eller saknad tid blir streck."""
+    if utgangen:
+        return format_tid_kvar(None)
+    reset = _stapel_reset(row, latest)
+    if reset is None:
+        return format_tid_kvar(None)
+    sekunder = (_aware(reset) - _aware(now)).total_seconds()
+    return format_tid_kvar(sekunder)
+
+
 def _stapel_ordning(source: str) -> tuple[int, str]:
     """SuperGrok, alla dess delposter (även nya), Grok Bot, Codex vecka, Codex 5 h."""
     if source == "supergrok":
@@ -592,8 +644,8 @@ def _stapel(rows: list[Row], now: datetime) -> str:
     forecast.update({item.kalla: item for item in femtimmarsprognoser(rows, now)})
     sources = sorted(latest, key=_stapel_ordning)
     count = len(sources)
-    height = 328
-    pad_l, pad_r, pad_t, pad_b = 46, 12, 20, 100
+    height = 346
+    pad_l, pad_r, pad_t, pad_b = 46, 12, 20, 118
     inner_w = WIDTH - pad_l - pad_r
     inner_h = height - pad_t - pad_b
     slot = inner_w / count
@@ -609,7 +661,8 @@ def _stapel(rows: list[Row], now: datetime) -> str:
         "<section class='card stapeldiagram'>",
         "<h2>Vid återställning</h2>",
         "<p class='note'>Fylld stapel är läget nu. Den streckade delen är prognosen vid reset, "
-        "grön på eller under 100 % och röd över. Linjen är 100 %. Över 130 % kapas och får en pil.</p>",
+        "grön på eller under 100 % och röd över. Linjen är 100 %. Över 130 % kapas och får en pil. "
+        "Under siffrorna står tiden kvar till återställning, grå och röd om prognosen är över 100 %.</p>",
         f"<svg class='stapel' viewBox='0 0 {WIDTH} {height}' role='img' aria-label='Kvot och prognos vid återställning'>",
         f"<rect class='chart-bg' x='0' y='0' width='{WIDTH}' height='{height}'/>",
     ]
@@ -647,19 +700,25 @@ def _stapel(rows: list[Row], now: datetime) -> str:
             prognos_text = f"↑ {_fmt_pct(prognos)}"
         else:
             prognos_text = None if prognos is None else _fmt_pct(prognos)
+        kvar_text = _stapel_kvar(row, latest, now, utgangen)
+        kvar_klass = "bar-kvar over" if prognos is not None and prognos > 100 + 1e-4 else "bar-kvar"
         parts.append(
-            f"<text class='axis' x='{cx:.1f}' y='{height - 72:.1f}' text-anchor='middle'>"
+            f"<text class='axis' x='{cx:.1f}' y='{height - 90:.1f}' text-anchor='middle'>"
             f"{_esc(source_label(source))}</text>"
         )
         parts.append(
-            f"<text class='bar-varde' x='{cx:.1f}' y='{height - 52:.1f}' text-anchor='middle'>"
+            f"<text class='bar-varde' x='{cx:.1f}' y='{height - 70:.1f}' text-anchor='middle'>"
             f"{_esc('okänt' if utgangen else _fmt_pct(current))}</text>"
         )
         if prognos_text is not None:
             parts.append(
-                f"<text class='bar-varde' x='{cx:.1f}' y='{height - 32:.1f}' text-anchor='middle'>"
+                f"<text class='bar-varde' x='{cx:.1f}' y='{height - 50:.1f}' text-anchor='middle'>"
                 f"{_esc(prognos_text)}</text>"
             )
+        parts.append(
+            f"<text class='{kvar_klass}' x='{cx:.1f}' y='{height - 30:.1f}' text-anchor='middle'>"
+            f"{_esc(kvar_text)}</text>"
+        )
     parts.append(
         f"<line class='taklinje' x1='{pad_l}' y1='{y100:.1f}' x2='{WIDTH - pad_r}' y2='{y100:.1f}'/>"
     )
@@ -728,6 +787,8 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   .bar-forecast.over {{ fill: var(--over); stroke: var(--over); }}
   .bar-pil {{ fill: var(--over); }}
   .bar-varde {{ fill: var(--ink); font-size: 11px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
+  .bar-kvar {{ fill: var(--muted); font-size: 11px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
+  .bar-kvar.over {{ fill: var(--over); }}
   .card {{ margin-top: 14px; overflow-x: auto; }}
   svg {{ width: 100%; height: auto; display: block; }}
   .chart-bg {{ fill: var(--chart); }}

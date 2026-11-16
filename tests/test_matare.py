@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -28,7 +29,7 @@ from ai_matare.grok_usage import parse_billing  # noqa: E402
 from ai_matare.labels import COLORS, DARK_COLORS, UNKNOWN_DARK, UNKNOWN_LIGHT  # noqa: E402
 from ai_matare.prognos import femtimmarsprognoser, prognoser  # noqa: E402
 from ai_matare.redact import redact  # noqa: E402
-from ai_matare.report import DARK_THEME, LIGHT_THEME, favicon_href, render  # noqa: E402
+from ai_matare.report import DARK_THEME, LIGHT_THEME, favicon_href, format_tid_kvar, render  # noqa: E402
 from matare import main  # noqa: E402
 
 
@@ -970,6 +971,58 @@ class UtgangetFonsterTest(unittest.TestCase):
         start_i = page.index("<svg class='stapel'")
         svg = page[start_i : page.index("</svg>", start_i)]
         self.assertIn(">okänt</text>", svg)
+
+
+class TidKvarTest(unittest.TestCase):
+    def test_gransfall(self) -> None:
+        self.assertEqual(format_tid_kvar(0), "–")
+        self.assertEqual(format_tid_kvar(59 * 60), "59m")
+        self.assertEqual(format_tid_kvar(23 * 3600 + 59 * 60), "23h 59m")
+        self.assertEqual(format_tid_kvar(24 * 3600), "1d 0h")
+        self.assertEqual(format_tid_kvar(None), "–")
+
+    def test_exempel_och_enhetsgranser(self) -> None:
+        self.assertEqual(format_tid_kvar(38 * 60), "38m")
+        self.assertEqual(format_tid_kvar(59 * 60 + 59), "59m")
+        self.assertEqual(format_tid_kvar(60 * 60), "1h 0m")
+        self.assertEqual(format_tid_kvar(5 * 3600 + 20 * 60), "5h 20m")
+        self.assertEqual(format_tid_kvar(24 * 3600 - 1), "23h 59m")
+        self.assertEqual(format_tid_kvar(86400 + 4 * 3600), "1d 4h")
+        self.assertEqual(format_tid_kvar(86400 + 4 * 3600 + 20 * 60), "1d 4h")
+        self.assertEqual(format_tid_kvar(-30), "–")
+
+    def test_stapel_visar_tid_kvar(self) -> None:
+        now = datetime(2026, 11, 14, 12, tzinfo=timezone.utc)
+        matt = now - timedelta(hours=3)
+        reset = now + timedelta(days=1, hours=4)
+        week = "USAGE_PERIOD_TYPE_WEEKLY"
+        rows = [
+            _kvot(matt, "supergrok", 95, reset, week),
+            _kvot(matt, "supergrok:GrokBuild", 10, None, week),
+            _kvot(matt, "supergrok:GrokChat", 95, reset, week),
+            _kvot(matt, "supergrok:GrokImagine", 3, now + timedelta(minutes=38), week),
+            _kvot(now, "grok-bot", 10, None, week),
+            _kvot(now - timedelta(hours=2), "codex:vecka", 10, now + timedelta(hours=5, minutes=20), week),
+            _kvot(now - timedelta(hours=6), "codex:5h", 6, now - timedelta(hours=1), "5h"),
+        ]
+        page = render(rows, now=now)
+        start_i = page.index("<svg class='stapel'")
+        svg = page[start_i : page.index("</svg>", start_i)]
+        over = re.findall(r"class='bar-kvar over'[^>]*>([^<]*)</text>", svg)
+        gray = re.findall(r"class='bar-kvar' [^>]*>([^<]*)</text>", svg)
+        self.assertEqual(over, ["1d 4h", "1d 4h"])
+        self.assertEqual(gray.count("1d 4h"), 1)
+        self.assertIn("38m", gray)
+        self.assertIn("5h 20m", gray)
+        self.assertNotIn("7h 20m", svg)
+        self.assertNotIn("1d 7h", svg)
+        self.assertEqual(gray.count("–"), 2)
+        self.assertIn(".bar-kvar { fill: var(--muted);", page)
+        self.assertIn(".bar-kvar.over { fill: var(--over);", page)
+        varde_y = [float(y) for y in re.findall(r"class='bar-varde' x='[^']*' y='([0-9.]+)'", svg)]
+        kvar_y = [float(y) for y in re.findall(r"class='bar-kvar(?: over)?' x='[^']*' y='([0-9.]+)'", svg)]
+        self.assertTrue(kvar_y)
+        self.assertGreater(min(kvar_y), max(varde_y))
 
 
 class TidsgransTest(unittest.TestCase):
