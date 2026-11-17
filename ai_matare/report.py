@@ -119,7 +119,9 @@ def _series_css() -> str:
             lines.append(
                 f"  .{slug} {{ stroke: {color}; }} "
                 f".{slug}.dot {{ fill: {color}; stroke: none; }} "
-                f".swatch.{slug} {{ background: {color}; }}"
+                f".swatch.{slug} {{ background: {color}; }} "
+                f".bar-grund.{slug} {{ fill: {color}; stroke: none; }} "
+                f".grundlinje.{slug} {{ background: {color}; }}"
             )
         return "\n".join(lines)
 
@@ -228,8 +230,25 @@ def _utgangen(row: Row, now: datetime) -> bool:
     return kvar is not None and kvar <= 0
 
 
+def _ar_okand(row: Row, now: datetime) -> bool:
+    """Kunde inte läsa, eller fönstret har återställts efter mätningen."""
+    if not row.ok or row.procent_anvant is None:
+        return True
+    return _utgangen(row, now)
+
+
+def _ar_ny_kvot(row: Row, now: datetime) -> bool:
+    """Giltig mätning som visas som 0,0 %, till exempel direkt efter en återställning."""
+    if _ar_okand(row, now):
+        return False
+    return _fmt_pct(float(row.procent_anvant)) == "0,0 %"
+
+
 def _senaste_per_kalla(rows: list[Row], *, bara_ok: bool) -> dict[str, Row]:
-    """Senaste raden per källa. Delposter som inte kom med i senaste SuperGrok-svaret tas bort."""
+    """Senaste raden per källa. Delposter som inte kom med i senaste SuperGrok-svaret tas bort.
+
+    En delpost med mätt 0 % som finns i det senaste svaret behålls.
+    """
     latest: dict[str, Row] = {}
     for row in rows:
         if bara_ok and (not row.ok or row.procent_anvant is None):
@@ -408,57 +427,63 @@ def _latest(rows: list[Row], now: datetime) -> str:
     for source in sorted(latest, key=source_sort_key):
         row = latest[source]
         codex_not = f"<p class='meta'>{_esc(CODEX_NOT)}</p>" if source.startswith("codex:") else ""
-        if row.ok and row.procent_anvant is not None and _utgangen(row, now):
-            cards.append(
-                "<article class='meter meter-bad'>"
-                f"<header><h3>{_esc(source_label(source))}</h3></header>"
-                "<p class='big'>Okänt läge</p>"
-                "<div class='bar' aria-hidden='true'><span style='width:0%'></span></div>"
-                f"<p class='meta'>{_esc(UTGANGEN_NOT)}. Senast {_fmt_pct(row.procent_anvant)} använt "
-                f"den {_esc(_local(row.tid).strftime('%Y-%m-%d'))} kl. {_esc(_local(row.tid).strftime('%H:%M'))}, "
-                "fönstret har återställts sedan dess.</p>"
-                f"{codex_not}"
-                "</article>"
-            )
+        if _ar_okand(row, now):
+            cards.append(_okant_kort(source, row, codex_not))
             continue
-        if row.ok and row.procent_anvant is not None:
-            left = max(0.0, 100.0 - float(row.procent_anvant))
-            width = max(0.0, min(100.0, left))
-            plan = plan_label(row.plan) or row.plan or ""
-            age = ""
-            mattad = ""
-            delar = ""
-            if source == "supergrok":
-                text = _delar_text(latest)
-                if text:
-                    delar = f"<p class='meta delar'>{_esc(text)}</p>"
-            if source.startswith("codex:"):
-                age = f"<p class='meta'>Dataålder {_esc(format_alder(alder_sekunder(row.tid, now)))}</p>"
-                mattad = f" senast mätt kl. {_local(row.tid).strftime('%H:%M')}"
-            cards.append(
-                "<article class='meter'>"
-                f"<header><h3>{_esc(source_label(source))}</h3>"
-                f"<span>{_esc(plan)}</span></header>"
-                f"<p class='big'>{_fmt_pct(left)} kvar</p>"
-                f"<div class='bar' aria-hidden='true'><span style='width:{width:.1f}%'></span></div>"
-                f"<p class='meta'>Använt {_fmt_pct(row.procent_anvant)}{mattad} · återställning om {_fmt_reset(_sekunder_kvar(row, now))}</p>"
-                f"<p class='meta'>Senast {_esc(_local(row.tid).strftime('%Y-%m-%d %H:%M'))}</p>"
-                f"{delar}"
-                f"{age}"
-                f"{codex_not}"
-                "</article>"
-            )
-        else:
-            cards.append(
-                "<article class='meter meter-bad'>"
-                f"<header><h3>{_esc(source_label(source))}</h3></header>"
-                f"<p class='big'>Ingen siffra</p>"
-                f"<p class='meta'>{_esc(row.fel or 'senaste mätningen misslyckades')}</p>"
-                "</article>"
-            )
+        left = max(0.0, 100.0 - float(row.procent_anvant))
+        width = max(0.0, min(100.0, left))
+        plan = plan_label(row.plan) or row.plan or ""
+        age = ""
+        mattad = ""
+        delar = ""
+        if source == "supergrok":
+            text = _delar_text(latest)
+            if text:
+                delar = f"<p class='meta delar'>{_esc(text)}</p>"
+        if source.startswith("codex:"):
+            age = f"<p class='meta'>Dataålder {_esc(format_alder(alder_sekunder(row.tid, now)))}</p>"
+            mattad = f" senast mätt kl. {_local(row.tid).strftime('%H:%M')}"
+        ny = _ar_ny_kvot(row, now)
+        ny_html = "<p class='ny-kvot'>ny kvot</p>" if ny else ""
+        grund = f"<div class='grundlinje {series_class(source)}' aria-hidden='true'></div>" if ny else ""
+        cards.append(
+            "<article class='meter'>"
+            f"<header><h3>{_esc(source_label(source))}</h3>"
+            f"<span>{_esc(plan)}</span></header>"
+            f"<p class='big'>{_fmt_pct(left)} kvar</p>"
+            f"{ny_html}"
+            f"<div class='bar' aria-hidden='true'><span style='width:{width:.1f}%'></span></div>"
+            f"{grund}"
+            f"<p class='meta'>Använt {_fmt_pct(row.procent_anvant)}{mattad} · återställning om {_fmt_reset(_sekunder_kvar(row, now))}</p>"
+            f"<p class='meta'>Senast {_esc(_local(row.tid).strftime('%Y-%m-%d %H:%M'))}</p>"
+            f"{delar}"
+            f"{age}"
+            f"{codex_not}"
+            "</article>"
+        )
     if not _har_codex(rows):
         cards.append(_CODEX_TOM)
     return "<section class='now'>" + "".join(cards) + "</section>"
+
+
+def _okant_kort(source: str, row: Row, codex_not: str) -> str:
+    """Okänt läge, utan stapel. Gäller både oläsbar siffra och utgånget fönster."""
+    if row.ok and row.procent_anvant is not None:
+        meta = (
+            f"{_esc(UTGANGEN_NOT)}. Senast {_fmt_pct(row.procent_anvant)} använt "
+            f"den {_esc(_local(row.tid).strftime('%Y-%m-%d'))} kl. {_esc(_local(row.tid).strftime('%H:%M'))}, "
+            "fönstret har återställts sedan dess."
+        )
+    else:
+        meta = _esc(row.fel or "senaste mätningen misslyckades")
+    return (
+        "<article class='meter meter-okant'>"
+        f"<header><h3>{_esc(source_label(source))}</h3></header>"
+        "<p class='big'>okänt</p>"
+        f"<p class='meta'>{meta}</p>"
+        f"{codex_not}"
+        "</article>"
+    )
 
 
 def _prognos_avsnitt(rows: list[Row], now: datetime) -> str:
@@ -591,6 +616,7 @@ def _aware_utc(dt: datetime) -> datetime:
 
 
 _STAPEL_MAX = 130.0
+_GRUND_HOJD = 3.0
 
 
 def _reset_tid_rad(row: Row) -> datetime | None:
@@ -636,20 +662,29 @@ def _stapel_ordning(source: str) -> tuple[int, str]:
 
 
 def _stapel(rows: list[Row], now: datetime) -> str:
-    """Stapel per kvot. Fylld del är läget nu, streckad del prognosen vid reset."""
-    latest = _senaste_per_kalla(rows, bara_ok=True)
+    """Stapel per kvot. Fylld del är läget nu, streckad del prognosen vid reset.
+
+    En mätt 0 % ritas som en tunn grundstapel i kvotens färg. Okänt ritas inte.
+    """
+    latest = _senaste_per_kalla(rows, bara_ok=False)
     if not latest:
         return ""
     forecast = {item.kalla: item for item in prognoser(rows, now)}
     forecast.update({item.kalla: item for item in femtimmarsprognoser(rows, now)})
     sources = sorted(latest, key=_stapel_ordning)
     count = len(sources)
-    height = 346
-    pad_l, pad_r, pad_t, pad_b = 46, 12, 20, 118
+    # Samma rityta som förut (208 px). Extra botten får plats med etiketten ny kvot.
+    height = 372
+    pad_l, pad_r, pad_t, pad_b = 46, 12, 20, 144
     inner_w = WIDTH - pad_l - pad_r
     inner_h = height - pad_t - pad_b
     slot = inner_w / count
     bar_w = min(40.0, slot * 0.46)
+    y_namn = height - 120
+    y_varde = height - 102
+    y_ny = height - 86
+    y_prognos = height - 68
+    y_tid = height - 46
 
     def y_of(pct: float) -> float:
         clamped = min(max(pct, 0.0), _STAPEL_MAX)
@@ -660,26 +695,23 @@ def _stapel(rows: list[Row], now: datetime) -> str:
     parts = [
         "<section class='card stapeldiagram'>",
         "<h2>Vid återställning</h2>",
-        "<p class='note'>Fylld stapel är läget nu. Den streckade delen är prognosen vid reset, "
-        "grön på eller under 100 % och röd över. Linjen är 100 %. Över 130 % kapas och får en pil. "
-        "Under siffrorna står tiden kvar till återställning, grå och röd om prognosen är över 100 %.</p>",
+        "<p class='note'>Fylld stapel är läget nu. En mätt 0 % visas som en tunn grundstapel "
+        "i kvotens färg och märks ny kvot. Saknas en giltig siffra står det okänt, i grått och "
+        "utan stapel. Den streckade delen är prognosen vid reset, grön på eller under 100 % och "
+        "röd över. Linjen är 100 %. Över 130 % kapas och får en pil. Under siffrorna står tiden "
+        "kvar till återställning, grå och röd om prognosen är över 100 %.</p>",
         f"<svg class='stapel' viewBox='0 0 {WIDTH} {height}' role='img' aria-label='Kvot och prognos vid återställning'>",
         f"<rect class='chart-bg' x='0' y='0' width='{WIDTH}' height='{height}'/>",
     ]
     for index, source in enumerate(sources):
         row = latest[source]
-        utgangen = _utgangen(row, now)
-        current = 0.0 if utgangen else float(row.procent_anvant or 0)
+        okand = _ar_okand(row, now)
+        ny = _ar_ny_kvot(row, now)
+        current = 0.0 if okand else float(row.procent_anvant or 0)
         item = forecast.get(source)
-        prognos = item.prognos_procent if item is not None and not utgangen else None
+        prognos = None if okand or item is None else item.prognos_procent
         cx = pad_l + slot * (index + 0.5)
         x = cx - bar_w / 2
-        y_cur = y_of(current)
-        solid_h = y_base - y_cur
-        if solid_h > 0.4:
-            parts.append(
-                f"<rect class='bar-nu' x='{x:.1f}' y='{y_cur:.1f}' width='{bar_w:.1f}' height='{solid_h:.1f}'/>"
-            )
         if prognos is not None and prognos > min(current, _STAPEL_MAX) + 0.05:
             y_top = y_of(prognos)
             y_from = y_of(min(current, _STAPEL_MAX))
@@ -689,6 +721,18 @@ def _stapel(rows: list[Row], now: datetime) -> str:
                 parts.append(
                     f"<rect class='bar-forecast {farg}' x='{x:.1f}' y='{y_top:.1f}' "
                     f"width='{bar_w:.1f}' height='{ghost_h:.1f}'/>"
+                )
+        if ny:
+            parts.append(
+                f"<rect class='bar-grund {series_class(source)}' x='{x:.1f}' "
+                f"y='{y_base - _GRUND_HOJD:.1f}' width='{bar_w:.1f}' height='{_GRUND_HOJD:.1f}'/>"
+            )
+        elif not okand:
+            y_cur = y_of(current)
+            solid_h = y_base - y_cur
+            if solid_h > 0.4:
+                parts.append(
+                    f"<rect class='bar-nu' x='{x:.1f}' y='{y_cur:.1f}' width='{bar_w:.1f}' height='{solid_h:.1f}'/>"
                 )
         if prognos is not None and prognos > _STAPEL_MAX + 1e-4:
             tip = y_of(_STAPEL_MAX)
@@ -700,23 +744,29 @@ def _stapel(rows: list[Row], now: datetime) -> str:
             prognos_text = f"↑ {_fmt_pct(prognos)}"
         else:
             prognos_text = None if prognos is None else _fmt_pct(prognos)
-        kvar_text = _stapel_kvar(row, latest, now, utgangen)
+        kvar_text = _stapel_kvar(row, latest, now, okand)
         kvar_klass = "bar-kvar over" if prognos is not None and prognos > 100 + 1e-4 else "bar-kvar"
+        varde_klass = "bar-okant" if okand else "bar-varde"
+        varde_text = "okänt" if okand else _fmt_pct(current)
         parts.append(
-            f"<text class='axis' x='{cx:.1f}' y='{height - 90:.1f}' text-anchor='middle'>"
+            f"<text class='axis' x='{cx:.1f}' y='{y_namn:.1f}' text-anchor='middle'>"
             f"{_esc(source_label(source))}</text>"
         )
         parts.append(
-            f"<text class='bar-varde' x='{cx:.1f}' y='{height - 70:.1f}' text-anchor='middle'>"
-            f"{_esc('okänt' if utgangen else _fmt_pct(current))}</text>"
+            f"<text class='{varde_klass}' x='{cx:.1f}' y='{y_varde:.1f}' text-anchor='middle'>"
+            f"{_esc(varde_text)}</text>"
         )
+        if ny:
+            parts.append(
+                f"<text class='bar-ny' x='{cx:.1f}' y='{y_ny:.1f}' text-anchor='middle'>ny kvot</text>"
+            )
         if prognos_text is not None:
             parts.append(
-                f"<text class='bar-varde' x='{cx:.1f}' y='{height - 50:.1f}' text-anchor='middle'>"
+                f"<text class='bar-varde' x='{cx:.1f}' y='{y_prognos:.1f}' text-anchor='middle'>"
                 f"{_esc(prognos_text)}</text>"
             )
         parts.append(
-            f"<text class='{kvar_klass}' x='{cx:.1f}' y='{height - 30:.1f}' text-anchor='middle'>"
+            f"<text class='{kvar_klass}' x='{cx:.1f}' y='{y_tid:.1f}' text-anchor='middle'>"
             f"{_esc(kvar_text)}</text>"
         )
     parts.append(
@@ -766,7 +816,9 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   .meta, .note, .empty {{ color: var(--muted); font-size: 0.86rem; }}
   .bar {{ height: 8px; background: var(--bar-track); border-radius: 99px; overflow: hidden; }}
   .bar span {{ display: block; height: 100%; background: var(--accent); }}
-  .meter-bad .big {{ color: var(--bad); }}
+  .ny-kvot {{ margin: -4px 0 8px; font-size: 0.75rem; color: var(--ink); }}
+  .grundlinje {{ height: 3px; border-radius: 99px; margin: -2px 0 8px; }}
+  .meter-okant .big {{ color: var(--muted); }}
   .forecasts {{ display: grid; gap: 12px; }}
   .forecast {{ border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 8px; }}
   .forecast.ok {{ box-shadow: inset 4px 0 0 var(--ok); }}
@@ -787,6 +839,8 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   .bar-forecast.over {{ fill: var(--over); stroke: var(--over); }}
   .bar-pil {{ fill: var(--over); }}
   .bar-varde {{ fill: var(--ink); font-size: 11px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
+  .bar-ny {{ fill: var(--ink); font-size: 9px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
+  .bar-okant {{ fill: var(--muted); font-size: 11px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
   .bar-kvar {{ fill: var(--muted); font-size: 11px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
   .bar-kvar.over {{ fill: var(--over); }}
   .card {{ margin-top: 14px; overflow-x: auto; }}

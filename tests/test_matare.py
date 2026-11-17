@@ -26,7 +26,7 @@ from ai_matare.collect import collect_codex, demo  # noqa: E402
 from ai_matare.db import Row, connect, insert_row, load_rows  # noqa: E402
 from ai_matare.grok_auth import load_credential  # noqa: E402
 from ai_matare.grok_usage import parse_billing  # noqa: E402
-from ai_matare.labels import COLORS, DARK_COLORS, UNKNOWN_DARK, UNKNOWN_LIGHT  # noqa: E402
+from ai_matare.labels import COLORS, DARK_COLORS, UNKNOWN_DARK, UNKNOWN_LIGHT, series_class, source_label  # noqa: E402
 from ai_matare.prognos import femtimmarsprognoser, prognoser  # noqa: E402
 from ai_matare.redact import redact  # noqa: E402
 from ai_matare.report import DARK_THEME, LIGHT_THEME, favicon_href, format_tid_kvar, render  # noqa: E402
@@ -1076,6 +1076,163 @@ class TidsgransTest(unittest.TestCase):
                 self.assertEqual([row.kalla for row in load_rows(conn)], ["supergrok"])
             finally:
                 conn.close()
+
+
+def _stapel_svg(page: str) -> str:
+    start_i = page.index("<svg class='stapel'")
+    return page[start_i : page.index("</svg>", start_i)]
+
+
+def _stapel_kolumner(svg: str) -> dict[str, dict[str, list]]:
+    """En post per kvotnamn, med texter och stapelrectanglar i den kolumnen."""
+    texter = re.findall(
+        r"<text class='([^']*)' x='([0-9.]+)' y='[0-9.]+' text-anchor='middle'>([^<]*)</text>",
+        svg,
+    )
+    staplar = []
+    for klass, x, bredd, hojd in re.findall(
+        r"<rect class='([^']+)' x='([0-9.]+)' y='[0-9.]+' width='([0-9.]+)' height='([0-9.]+)'",
+        svg,
+    ):
+        if klass == "chart-bg":
+            continue
+        staplar.append((klass, float(x) + float(bredd) / 2.0, float(hojd)))
+    grupper: dict[str, list[tuple[str, str]]] = {}
+    for klass, x, text in texter:
+        grupper.setdefault(x, []).append((klass, text))
+    resultat: dict[str, dict[str, list]] = {}
+    for x, items in grupper.items():
+        namn = next((text for klass, text in items if klass == "axis"), x)
+        mitt = float(x)
+        resultat[namn] = {
+            "texter": items,
+            "staplar": [bar for bar in staplar if abs(bar[1] - mitt) < 0.6],
+        }
+    return resultat
+
+
+class NollKvotTest(unittest.TestCase):
+    def test_matt_noll_ger_grundstapel_och_ny_kvot(self) -> None:
+        now = datetime(2026, 11, 14, 12, tzinfo=timezone.utc)
+        reset = now + timedelta(days=5)
+        week = "USAGE_PERIOD_TYPE_WEEKLY"
+        kallor = (
+            "supergrok",
+            "supergrok:GrokBuild",
+            "supergrok:GrokImagine",
+            "supergrok:GrokAppBuilder",
+            "supergrok:GrokNyTjanst",
+            "grok-bot",
+            "codex:vecka",
+            "codex:5h",
+        )
+        rows = []
+        for source in kallor:
+            ater = now + timedelta(hours=4) if source == "codex:5h" else reset
+            period = "5h" if source == "codex:5h" else week
+            rows.append(_kvot(now, source, 0, ater, period))
+        page = render(rows, now=now)
+        kolumner = _stapel_kolumner(_stapel_svg(page))
+        for source in kallor:
+            namn = source_label(source)
+            self.assertIn(namn, kolumner)
+            texter = kolumner[namn]["texter"]
+            self.assertIn(("bar-varde", "0,0 %"), texter)
+            self.assertIn(("bar-ny", "ny kvot"), texter)
+            grund = [bar for bar in kolumner[namn]["staplar"] if bar[0].startswith("bar-grund")]
+            self.assertEqual(len(grund), 1, namn)
+            self.assertGreater(grund[0][2], 2.0)
+            self.assertIn(series_class(source), grund[0][0])
+        nu = page.split("<section class='now'>", 1)[1].split("</section>", 1)[0]
+        self.assertEqual(nu.count(">ny kvot</p>"), len(kallor))
+        self.assertEqual(nu.count("grundlinje"), len(kallor))
+        self.assertIn(".bar-grund.s-supergrok { fill: #0f6e6e; stroke: none; }", page)
+        self.assertIn(".bar-grund.s-supergrok { fill: #5eead4; stroke: none; }", page)
+        self.assertIn(".grundlinje.s-grok-bot { background: #6b3f69; }", page)
+        self.assertIn(".bar-grund.s-okand { fill: #57534e; stroke: none; }", page)
+
+    def test_okant_ger_okant_utan_stapel(self) -> None:
+        matt = datetime(2026, 11, 12, 14, tzinfo=timezone.utc)
+        now = datetime(2026, 11, 14, 14, tzinfo=timezone.utc)
+        rows = [
+            _kvot(matt, "codex:5h", 6, matt + timedelta(hours=4), "5h"),
+            Row(now, "grok-bot", None, None, None, None, None, False, "kunde inte läsa"),
+            _kvot(now, "supergrok", 0, now + timedelta(days=4), "USAGE_PERIOD_TYPE_WEEKLY"),
+        ]
+        page = render(rows, now=now)
+        kolumner = _stapel_kolumner(_stapel_svg(page))
+        for namn in ("Codex 5 h", "Grok Bot"):
+            texter = kolumner[namn]["texter"]
+            self.assertIn(("bar-okant", "okänt"), texter)
+            self.assertFalse(kolumner[namn]["staplar"], namn)
+            self.assertNotIn("ny kvot", " ".join(text for _, text in texter))
+        self.assertTrue(any(bar[0].startswith("bar-grund") for bar in kolumner["SuperGrok"]["staplar"]))
+        self.assertIn(("bar-ny", "ny kvot"), kolumner["SuperGrok"]["texter"])
+        self.assertIn(".bar-okant { fill: var(--muted);", page)
+        self.assertNotIn("94,0 % kvar", page)
+        nu = page.split("<section class='now'>", 1)[1].split("</section>", 1)[0]
+        artiklar = re.findall(r"<article class='meter[^']*'>(.*?)</article>", nu)
+        okanda = [artikel for artikel in artiklar if ">okänt</p>" in artikel]
+        self.assertEqual(len(okanda), 2)
+        for artikel in okanda:
+            self.assertNotIn("class='bar'", artikel)
+            self.assertNotIn("grundlinje", artikel)
+            self.assertNotIn("ny kvot", artikel)
+        self.assertIn("kunde inte läsa", nu)
+        self.assertIn("Ingen mätning i aktuellt fönster", nu)
+        self.assertIn("100,0 % kvar", nu)
+
+    def test_noll_delkvot_finns_kvar_i_rapporten(self) -> None:
+        snap = parse_billing(
+            {
+                "config": {
+                    "creditUsagePercent": 3.0,
+                    "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "end": "2026-11-17T12:00:00Z"},
+                    "productUsage": [
+                        {"product": "GrokImagine", "usagePercent": 3},
+                        {"product": "GrokBuild", "usagePercent": 0},
+                        {"product": "GrokChat", "usagePercent": 0.0},
+                    ],
+                }
+            }
+        )
+        self.assertEqual(snap.used_percent, 3.0)
+        nollor = [item.product for item in snap.products if item.usage_percent == 0]
+        self.assertEqual(nollor, ["GrokBuild", "GrokChat"])
+        now = datetime(2026, 11, 14, 12, tzinfo=timezone.utc)
+        reset = now + timedelta(days=3)
+        week = "USAGE_PERIOD_TYPE_WEEKLY"
+        rows = [_kvot(now, "supergrok", snap.used_percent, reset, week)]
+        rows.extend(
+            _kvot(now, f"supergrok:{product.product}", product.usage_percent, reset, week)
+            for product in snap.products
+        )
+        rows.append(_kvot(now - timedelta(hours=2), "supergrok:GrokGammal", 0, reset, week))
+        page = render(rows, now=now)
+        kolumner = _stapel_kolumner(_stapel_svg(page))
+        self.assertIn("Build", kolumner)
+        self.assertIn("Chatt", kolumner)
+        self.assertIn("Imagine", kolumner)
+        self.assertNotIn("Gammal", kolumner)
+        self.assertIn(("bar-ny", "ny kvot"), kolumner["Build"]["texter"])
+        self.assertIn(("bar-ny", "ny kvot"), kolumner["Chatt"]["texter"])
+        self.assertTrue(any(bar[0].startswith("bar-grund") for bar in kolumner["Build"]["staplar"]))
+        self.assertFalse(any(bar[0].startswith("bar-grund") for bar in kolumner["Imagine"]["staplar"]))
+        self.assertIn("Build 0,0 %", page)
+        self.assertIn("Chatt 0,0 %", page)
+        self.assertIn("<td>Build</td>", page)
+        self.assertIn("<td>Chatt</td>", page)
+        nu = page.split("<section class='now'>", 1)[1].split("</section>", 1)[0]
+        artiklar = re.findall(r"<article class='meter[^']*'>(.*?)</article>", nu)
+        build = next(artikel for artikel in artiklar if ">Build</h3>" in artikel)
+        chatt = next(artikel for artikel in artiklar if ">Chatt</h3>" in artikel)
+        imagine = next(artikel for artikel in artiklar if ">Imagine</h3>" in artikel)
+        self.assertIn("ny kvot", build)
+        self.assertIn("grundlinje", build)
+        self.assertIn("ny kvot", chatt)
+        self.assertNotIn("ny kvot", imagine)
+        self.assertNotIn("Gammal", nu)
+
 
 if __name__ == "__main__":
     unittest.main()

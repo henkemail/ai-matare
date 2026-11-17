@@ -131,11 +131,11 @@ och ska inte committas.
 - Om procenten faller mer än en enhet räknas det som en återställning, inte som negativ förbrukning
 - Olika källor är olika potter. Lägg inte ihop SuperGrok, Grok Bot och Codex
 - Codex visar dataålder, tiden sedan loggens tidsstämpel. Utan data står det "Codex: ingen data än"
-- SuperGrok-kortet listar alla delposter från senaste svaret och deras summa. Delposter som inte kom med i senaste svaret visas inte längre
-- Har en kvots fönster återställts efter senaste mätningen (t.ex. Codex 5 h) står det "Ingen mätning i aktuellt fönster", stapeln visar "okänt" och ingen prognos görs
+- SuperGrok-kortet listar alla delposter från senaste svaret och deras summa, även de som ligger på 0 %. Delposter som inte kom med i senaste svaret visas inte längre
+- Har en kvots fönster återställts efter senaste mätningen (t.ex. Codex 5 h), eller om siffran inte gick att läsa, står det "okänt" i dämpad grå och ingen stapel ritas. En mätt 0 % är något annat: tunn grundstapel i kvotens färg och etiketten ny kvot, i diagrammet och på kortet. Vid utgånget fönster står det "Ingen mätning i aktuellt fönster" och ingen prognos görs
 - Sidan följer systemets ljusa eller mörka läge via `prefers-color-scheme` och CSS-variabler. Båda lägena är läsbara
 - Ikonen i bokmärkesfältet är en inbäddad SVG-mätare. Ingen extern fil och inget nätanrop
-- Överst: en stapel per kvot. Fylld del är läget nu, och en svag streckad del är prognosen vid reset när den finns. Vågrät linje vid 100 %. Prognosdelen är grön på eller under taket, röd över. Över 130 % kapas med pil och etikett. Under procentsiffrorna står tiden kvar till återställning, räknad när rapporten skapas: `1d 4h`, `5h 20m` eller `38m`. Saknas tid, eller är fönstret utgånget, står det –. Raden är grå, och röd om prognosen är över 100 %. En delkvot utan egen tid visar SuperGroks. Inline-SVG, färger via CSS-variablerna
+- Överst: en stapel per kvot. Fylld del är läget nu, och en svag streckad del är prognosen vid reset när den finns. Vågrät linje vid 100 %. Prognosdelen är grön på eller under taket, röd över. Över 130 % kapas med pil och etikett. Under procentsiffrorna står tiden kvar till återställning, räknad när rapporten skapas: `1d 4h`, `5h 20m` eller `38m`. Saknas tid, eller är fönstret utgånget, står det –. Raden är grå, och röd om prognosen är över 100 %. En delkvot utan egen tid visar SuperGroks. En mätt 0 % har en tunn grundstapel i kvotens färg i stället för en tom stapel. Inline-SVG, färger via CSS-variablerna
 - Veckoprognos för kvoter med veckofönster. Perioden börjar vid återställning minus sju dygn med 0 % använt. Huvudprognosen är snittakten (senaste procent delat med tiden sedan periodstart) dragen till resetdatumet. Lutningen de senaste 48 timmarna nämns om den skiljer sig mer än 20 %. Grön markering på eller under 100 %, röd över, och då tiden då taket nås. Utan resetdatum står det "för lite data". Codex 5 h ingår inte
 
 ## Prov utan riktiga kvoter
