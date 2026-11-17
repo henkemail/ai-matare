@@ -764,7 +764,7 @@ def _stapel(rows: list[Row], now: datetime) -> str:
     y100 = y_of(100.0)
     parts = [
         "<section class='card stapeldiagram'>",
-        "<div class='stapel-huvud'><h2>Vid återställning</h2>"
+        "<div class='stapel-huvud'><h2>Användning</h2>"
         "<details class='info'><summary title='Förklaring' aria-label='Förklaring'>i</summary>"
         "<p class='note'>Fylld stapel är läget nu. En mätt 0 % visas som 0,0 % med etiketten "
         "ny kvot och ingen stapel, så att en ny kvot inte ser ut som förbrukning. Saknas en "
