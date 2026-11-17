@@ -92,7 +92,7 @@ COLORS = {
     "codex:vecka": "#9f1239",
 }
 DARK_COLORS = {
-    "supergrok": "#5eead4",
+    "supergrok": "#6fa8a0",
     "supergrok:GrokBuild": "#fdba74",
     "supergrok:GrokChat": "#7dd3fc",
     "supergrok:GrokImagine": "#f0d0a0",

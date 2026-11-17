@@ -58,7 +58,7 @@ DARK_THEME = {
     "ink": "#f6f1e7",
     "muted": "#d5c9b8",
     "line": "#4a4339",
-    "accent": "#5eead4",
+    "accent": "#6fa8a0",
     "bad": "#fdba74",
     "banner-bg": "#4a3216",
     "banner-ink": "#fff1d6",
@@ -764,14 +764,18 @@ def _stapel(rows: list[Row], now: datetime) -> str:
     y100 = y_of(100.0)
     parts = [
         "<section class='card stapeldiagram'>",
-        "<h2>Vid återställning</h2>",
+        "<div class='stapel-huvud'><h2>Vid återställning</h2>"
+        "<details class='info'><summary title='Förklaring' aria-label='Förklaring'>i</summary>"
         "<p class='note'>Fylld stapel är läget nu. En mätt 0 % visas som 0,0 % med etiketten "
         "ny kvot och ingen stapel, så att en ny kvot inte ser ut som förbrukning. Saknas en "
-        "giltig siffra står det okänt, i grått och utan stapel. Varje SuperGrok-delkvot från "
-        "senaste svaret har en egen stapel, även vid 0 %. Den streckade delen är prognosen vid "
-        "reset, grön på eller under 100 % och röd över. Linjen är 100 %. Över 130 % kapas och "
-        "får en pil. Under siffrorna står tiden kvar till återställning, grå och röd om "
-        "prognosen är över 100 %.</p>",
+        "giltig siffra står det okänt, i grått och utan stapel. Varje SuperGrok-delkvot har en "
+        "egen stapel, även vid 0 %. Skickar API:t inga delposter efter en återställning visas "
+        "tidigare kända delkvoter som ny kvot. Den streckade delen är prognosen vid reset, grön "
+        "på eller under 100 % och röd över. Linjen är 100 %. Över 130 % kapas och får en pil. "
+        "Under siffrorna står tiden kvar till återställning, grå och röd om prognosen är över "
+        "100 %.</p></details></div>",
+        "<div class='stapel-legend'><span><i class='lg-nu'></i>Förbrukat</span>"
+        "<span><i class='lg-prognos'></i>Prognos vid återställning</span></div>",
         f"<svg class='stapel'{svg_style} viewBox='0 0 {bredd_hel} {height}' role='img' "
         "aria-label='Kvot och prognos vid återställning'>",
         f"<rect class='chart-bg' x='0' y='0' width='{bredd_hel}' height='{height}'/>",
@@ -903,6 +907,18 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   .dot-ok {{ fill: var(--ok); stroke: none; }}
   .dot-over {{ fill: var(--over); stroke: none; }}
   .taklinje {{ stroke: var(--tak); stroke-dasharray: 4 3; }}
+  .stapel-huvud {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
+  .stapel-huvud h2 {{ margin: 0; }}
+  details.info {{ display: inline-block; }}
+  details.info > summary {{ list-style: none; cursor: pointer; width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: 50%; border: 1px solid var(--muted); color: var(--muted); font-size: 12px; font-style: italic; font-family: Georgia, serif; user-select: none; }}
+  details.info > summary::-webkit-details-marker {{ display: none; }}
+  details.info[open] {{ display: block; flex-basis: 100%; }}
+  details.info[open] > summary {{ display: inline-block; }}
+  .stapel-legend {{ display: flex; gap: 18px; margin: 10px 0 8px; font-size: 12px; color: var(--muted); }}
+  .stapel-legend span {{ display: inline-flex; align-items: center; gap: 6px; }}
+  .stapel-legend i {{ display: inline-block; width: 18px; height: 10px; border-radius: 2px; }}
+  .stapel-legend .lg-nu {{ background: var(--accent); }}
+  .stapel-legend .lg-prognos {{ border: 1.5px dashed var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); box-sizing: border-box; }}
   .bar-nu {{ fill: var(--accent); }}
   .bar-forecast {{ fill-opacity: 0.16; stroke-width: 1.5; stroke-dasharray: 4 3; }}
   .bar-forecast.ok {{ fill: var(--ok); stroke: var(--ok); }}
