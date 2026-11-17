@@ -66,7 +66,7 @@ DARK_THEME = {
     "chart": "#1b1814",
     "grid": "#3c362e",
     "grid-strong": "#564e43",
-    "ok": "#86efac",
+    "ok": "#8fbf9a",
     "over": "#fca5a5",
     "tak": "#fdba74",
     "ok-ink": "#dcfce7",
