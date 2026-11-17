@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
@@ -119,9 +120,7 @@ def _series_css() -> str:
             lines.append(
                 f"  .{slug} {{ stroke: {color}; }} "
                 f".{slug}.dot {{ fill: {color}; stroke: none; }} "
-                f".swatch.{slug} {{ background: {color}; }} "
-                f".bar-grund.{slug} {{ fill: {color}; stroke: none; }} "
-                f".grundlinje.{slug} {{ background: {color}; }}"
+                f".swatch.{slug} {{ background: {color}; }}"
             )
         return "\n".join(lines)
 
@@ -445,7 +444,6 @@ def _latest(rows: list[Row], now: datetime) -> str:
             mattad = f" senast mätt kl. {_local(row.tid).strftime('%H:%M')}"
         ny = _ar_ny_kvot(row, now)
         ny_html = "<p class='ny-kvot'>ny kvot</p>" if ny else ""
-        grund = f"<div class='grundlinje {series_class(source)}' aria-hidden='true'></div>" if ny else ""
         cards.append(
             "<article class='meter'>"
             f"<header><h3>{_esc(source_label(source))}</h3>"
@@ -453,7 +451,6 @@ def _latest(rows: list[Row], now: datetime) -> str:
             f"<p class='big'>{_fmt_pct(left)} kvar</p>"
             f"{ny_html}"
             f"<div class='bar' aria-hidden='true'><span style='width:{width:.1f}%'></span></div>"
-            f"{grund}"
             f"<p class='meta'>Använt {_fmt_pct(row.procent_anvant)}{mattad} · återställning om {_fmt_reset(_sekunder_kvar(row, now))}</p>"
             f"<p class='meta'>Senast {_esc(_local(row.tid).strftime('%Y-%m-%d %H:%M'))}</p>"
             f"{delar}"
@@ -616,7 +613,10 @@ def _aware_utc(dt: datetime) -> datetime:
 
 
 _STAPEL_MAX = 130.0
-_GRUND_HOJD = 3.0
+_STAPEL_FONT = 11.0
+_STAPEL_FONT_MIN = 8.0
+# Andel av teckenstorleken. Tilltagen så att grannetiketter inte möts.
+_STAPEL_TECKEN = 0.62
 
 
 def _reset_tid_rad(row: Row) -> datetime | None:
@@ -651,6 +651,46 @@ def _stapel_kvar(row: Row, latest: dict[str, Row], now: datetime, utgangen: bool
     return format_tid_kvar(sekunder)
 
 
+def _css_px(value: float) -> str:
+    text = f"{value:.1f}"
+    return text[:-2] if text.endswith(".0") else text
+
+
+def _stapel_px(text: str, font: float) -> float:
+    return len(text) * font * _STAPEL_TECKEN
+
+
+def _stapel_yta(namn: list[str]) -> tuple[float, float]:
+    """SVG-bredd och teckenstorlek så att etiketterna under staplarna inte krockar.
+
+    Först krymps texten, ned till 8 px. Räcker inte det breddas diagrammet och
+    kortet får rulla i sidled, så bokstäverna inte skalas sönder.
+    """
+    pad_l, pad_r = 46.0, 12.0
+    glapp = 6.0
+    count = max(len(namn), 1)
+    prover = list(namn) + ["ny kvot", "100,0 %", "↑ 999,9 %", "okänt"]
+    font = _STAPEL_FONT
+    bredd = float(WIDTH)
+
+    def ryms(font_px: float, svg_bredd: float) -> bool:
+        slot = (svg_bredd - pad_l - pad_r) / count
+        for text in prover:
+            storlek = min(9.0, font_px) if text == "ny kvot" else font_px
+            if _stapel_px(text, storlek) + glapp > slot:
+                return False
+        return True
+
+    while font > _STAPEL_FONT_MIN + 1e-9 and not ryms(font, bredd):
+        font = round(font - 0.5, 1)
+    if not ryms(font, bredd):
+        behov = max(
+            _stapel_px(text, min(9.0, font) if text == "ny kvot" else font) + glapp for text in prover
+        )
+        bredd = pad_l + pad_r + behov * count
+    return bredd, font
+
+
 def _stapel_ordning(source: str) -> tuple[int, str]:
     """SuperGrok, alla dess delposter (även nya), Grok Bot, Codex vecka, Codex 5 h."""
     if source == "supergrok":
@@ -661,25 +701,55 @@ def _stapel_ordning(source: str) -> tuple[int, str]:
     return (fast.get(source, 5), source)
 
 
+
+def _med_kanda_delkvoter(rows: list[Row], latest: dict[str, Row]) -> dict[str, Row]:
+    """Visa tidigare kända SuperGrok-delkvoter som mätt 0 % när svaret saknar delposter helt.
+
+    Efter en återställning skickar API:t ofta inga delposter alls. Diagrammet ska ändå
+    visa alla kvoter, så en känd delkvot som saknas räknas som 0 % med totalens tid
+    och återställning. Gäller bara när totalen är en giltig mätning.
+    """
+    total = latest.get("supergrok")
+    if total is None or not total.ok or total.procent_anvant is None:
+        return latest
+    if any(kalla.startswith("supergrok:") for kalla in latest):
+        # Svaret har egna delposter; en som saknas har tagits bort eller bytt namn.
+        return latest
+    kanda = {row.kalla for row in rows if row.kalla.startswith("supergrok:")}
+    out = dict(latest)
+    for kalla in kanda:
+        if kalla not in out:
+            out[kalla] = replace(total, kalla=kalla, procent_anvant=0.0)
+    return out
+
+
 def _stapel(rows: list[Row], now: datetime) -> str:
     """Stapel per kvot. Fylld del är läget nu, streckad del prognosen vid reset.
 
-    En mätt 0 % ritas som en tunn grundstapel i kvotens färg. Okänt ritas inte.
+    En mätt 0 % får siffran och etiketten ny kvot, men ingen stapel.
+    Okänt ritas inte heller. Varje delkvot i senaste svaret har en egen kolumn.
     """
     latest = _senaste_per_kalla(rows, bara_ok=False)
     if not latest:
         return ""
+    tillagda = set(_med_kanda_delkvoter(rows, latest)) - set(latest)
+    latest = _med_kanda_delkvoter(rows, latest)
     forecast = {item.kalla: item for item in prognoser(rows, now)}
     forecast.update({item.kalla: item for item in femtimmarsprognoser(rows, now)})
+    for kalla in tillagda:
+        forecast.pop(kalla, None)
     sources = sorted(latest, key=_stapel_ordning)
     count = len(sources)
     # Samma rityta som förut (208 px). Extra botten får plats med etiketten ny kvot.
     height = 372
-    pad_l, pad_r, pad_t, pad_b = 46, 12, 20, 144
-    inner_w = WIDTH - pad_l - pad_r
+    pad_l, pad_r, pad_t, pad_b = 46.0, 12.0, 20.0, 144.0
+    bredd, font = _stapel_yta([source_label(source) for source in sources])
+    bredd_hel = WIDTH if bredd <= WIDTH + 0.1 else int(bredd + 0.999)
+    inner_w = bredd_hel - pad_l - pad_r
     inner_h = height - pad_t - pad_b
     slot = inner_w / count
     bar_w = min(40.0, slot * 0.46)
+    svg_style = f" style='width:{bredd_hel}px;max-width:none'" if bredd_hel > WIDTH else ""
     y_namn = height - 120
     y_varde = height - 102
     y_ny = height - 86
@@ -695,13 +765,16 @@ def _stapel(rows: list[Row], now: datetime) -> str:
     parts = [
         "<section class='card stapeldiagram'>",
         "<h2>Vid återställning</h2>",
-        "<p class='note'>Fylld stapel är läget nu. En mätt 0 % visas som en tunn grundstapel "
-        "i kvotens färg och märks ny kvot. Saknas en giltig siffra står det okänt, i grått och "
-        "utan stapel. Den streckade delen är prognosen vid reset, grön på eller under 100 % och "
-        "röd över. Linjen är 100 %. Över 130 % kapas och får en pil. Under siffrorna står tiden "
-        "kvar till återställning, grå och röd om prognosen är över 100 %.</p>",
-        f"<svg class='stapel' viewBox='0 0 {WIDTH} {height}' role='img' aria-label='Kvot och prognos vid återställning'>",
-        f"<rect class='chart-bg' x='0' y='0' width='{WIDTH}' height='{height}'/>",
+        "<p class='note'>Fylld stapel är läget nu. En mätt 0 % visas som 0,0 % med etiketten "
+        "ny kvot och ingen stapel, så att en ny kvot inte ser ut som förbrukning. Saknas en "
+        "giltig siffra står det okänt, i grått och utan stapel. Varje SuperGrok-delkvot från "
+        "senaste svaret har en egen stapel, även vid 0 %. Den streckade delen är prognosen vid "
+        "reset, grön på eller under 100 % och röd över. Linjen är 100 %. Över 130 % kapas och "
+        "får en pil. Under siffrorna står tiden kvar till återställning, grå och röd om "
+        "prognosen är över 100 %.</p>",
+        f"<svg class='stapel'{svg_style} viewBox='0 0 {bredd_hel} {height}' role='img' "
+        "aria-label='Kvot och prognos vid återställning'>",
+        f"<rect class='chart-bg' x='0' y='0' width='{bredd_hel}' height='{height}'/>",
     ]
     for index, source in enumerate(sources):
         row = latest[source]
@@ -722,12 +795,7 @@ def _stapel(rows: list[Row], now: datetime) -> str:
                     f"<rect class='bar-forecast {farg}' x='{x:.1f}' y='{y_top:.1f}' "
                     f"width='{bar_w:.1f}' height='{ghost_h:.1f}'/>"
                 )
-        if ny:
-            parts.append(
-                f"<rect class='bar-grund {series_class(source)}' x='{x:.1f}' "
-                f"y='{y_base - _GRUND_HOJD:.1f}' width='{bar_w:.1f}' height='{_GRUND_HOJD:.1f}'/>"
-            )
-        elif not okand:
+        if not okand and not ny:
             y_cur = y_of(current)
             solid_h = y_base - y_cur
             if solid_h > 0.4:
@@ -748,29 +816,32 @@ def _stapel(rows: list[Row], now: datetime) -> str:
         kvar_klass = "bar-kvar over" if prognos is not None and prognos > 100 + 1e-4 else "bar-kvar"
         varde_klass = "bar-okant" if okand else "bar-varde"
         varde_text = "okänt" if okand else _fmt_pct(current)
+        stil = f" style='font-size:{_css_px(font)}px'"
+        ny_stil = f" style='font-size:{_css_px(min(9.0, font))}px'"
         parts.append(
-            f"<text class='axis' x='{cx:.1f}' y='{y_namn:.1f}' text-anchor='middle'>"
+            f"<text class='axis' x='{cx:.1f}' y='{y_namn:.1f}' text-anchor='middle'{stil}>"
             f"{_esc(source_label(source))}</text>"
         )
         parts.append(
-            f"<text class='{varde_klass}' x='{cx:.1f}' y='{y_varde:.1f}' text-anchor='middle'>"
+            f"<text class='{varde_klass}' x='{cx:.1f}' y='{y_varde:.1f}' text-anchor='middle'{stil}>"
             f"{_esc(varde_text)}</text>"
         )
         if ny:
             parts.append(
-                f"<text class='bar-ny' x='{cx:.1f}' y='{y_ny:.1f}' text-anchor='middle'>ny kvot</text>"
+                f"<text class='bar-ny' x='{cx:.1f}' y='{y_ny:.1f}' text-anchor='middle'{ny_stil}>"
+                "ny kvot</text>"
             )
         if prognos_text is not None:
             parts.append(
-                f"<text class='bar-varde' x='{cx:.1f}' y='{y_prognos:.1f}' text-anchor='middle'>"
+                f"<text class='bar-varde' x='{cx:.1f}' y='{y_prognos:.1f}' text-anchor='middle'{stil}>"
                 f"{_esc(prognos_text)}</text>"
             )
         parts.append(
-            f"<text class='{kvar_klass}' x='{cx:.1f}' y='{y_tid:.1f}' text-anchor='middle'>"
+            f"<text class='{kvar_klass}' x='{cx:.1f}' y='{y_tid:.1f}' text-anchor='middle'{stil}>"
             f"{_esc(kvar_text)}</text>"
         )
     parts.append(
-        f"<line class='taklinje' x1='{pad_l}' y1='{y100:.1f}' x2='{WIDTH - pad_r}' y2='{y100:.1f}'/>"
+        f"<line class='taklinje' x1='{pad_l}' y1='{y100:.1f}' x2='{bredd_hel - pad_r}' y2='{y100:.1f}'/>"
     )
     parts.append(
         f"<text class='axis' x='{pad_l - 6}' y='{y100 + 4:.1f}' text-anchor='end'>100 %</text>"
@@ -817,7 +888,6 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   .bar {{ height: 8px; background: var(--bar-track); border-radius: 99px; overflow: hidden; }}
   .bar span {{ display: block; height: 100%; background: var(--accent); }}
   .ny-kvot {{ margin: -4px 0 8px; font-size: 0.75rem; color: var(--ink); }}
-  .grundlinje {{ height: 3px; border-radius: 99px; margin: -2px 0 8px; }}
   .meter-okant .big {{ color: var(--muted); }}
   .forecasts {{ display: grid; gap: 12px; }}
   .forecast {{ border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 8px; }}

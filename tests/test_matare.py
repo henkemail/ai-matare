@@ -26,7 +26,7 @@ from ai_matare.collect import collect_codex, demo  # noqa: E402
 from ai_matare.db import Row, connect, insert_row, load_rows  # noqa: E402
 from ai_matare.grok_auth import load_credential  # noqa: E402
 from ai_matare.grok_usage import parse_billing  # noqa: E402
-from ai_matare.labels import COLORS, DARK_COLORS, UNKNOWN_DARK, UNKNOWN_LIGHT, series_class, source_label  # noqa: E402
+from ai_matare.labels import COLORS, DARK_COLORS, UNKNOWN_DARK, UNKNOWN_LIGHT, source_label  # noqa: E402
 from ai_matare.prognos import femtimmarsprognoser, prognoser  # noqa: E402
 from ai_matare.redact import redact  # noqa: E402
 from ai_matare.report import DARK_THEME, LIGHT_THEME, favicon_href, format_tid_kvar, render  # noqa: E402
@@ -1086,7 +1086,7 @@ def _stapel_svg(page: str) -> str:
 def _stapel_kolumner(svg: str) -> dict[str, dict[str, list]]:
     """En post per kvotnamn, med texter och stapelrectanglar i den kolumnen."""
     texter = re.findall(
-        r"<text class='([^']*)' x='([0-9.]+)' y='[0-9.]+' text-anchor='middle'>([^<]*)</text>",
+        r"<text class='([^']*)' x='([0-9.]+)' y='[0-9.]+' text-anchor='middle'(?: style='font-size:[0-9.]+px')?>([^<]*)</text>",
         svg,
     )
     staplar = []
@@ -1107,12 +1107,13 @@ def _stapel_kolumner(svg: str) -> dict[str, dict[str, list]]:
         resultat[namn] = {
             "texter": items,
             "staplar": [bar for bar in staplar if abs(bar[1] - mitt) < 0.6],
+            "x": mitt,
         }
     return resultat
 
 
 class NollKvotTest(unittest.TestCase):
-    def test_matt_noll_ger_grundstapel_och_ny_kvot(self) -> None:
+    def test_matt_noll_ger_ingen_stapel_men_ny_kvot(self) -> None:
         now = datetime(2026, 11, 14, 12, tzinfo=timezone.utc)
         reset = now + timedelta(days=5)
         week = "USAGE_PERIOD_TYPE_WEEKLY"
@@ -1128,28 +1129,46 @@ class NollKvotTest(unittest.TestCase):
         )
         rows = []
         for source in kallor:
-            ater = now + timedelta(hours=4) if source == "codex:5h" else reset
-            period = "5h" if source == "codex:5h" else week
+            if source == "codex:5h":
+                ater, period = now + timedelta(hours=4), "5h"
+            elif source == "supergrok:GrokBuild":
+                ater, period = None, week
+            else:
+                ater, period = reset, week
             rows.append(_kvot(now, source, 0, ater, period))
         page = render(rows, now=now)
-        kolumner = _stapel_kolumner(_stapel_svg(page))
+        svg = _stapel_svg(page)
+        self.assertNotIn("<rect class='bar-", svg)
+        self.assertNotIn("bar-grund", page)
+        self.assertNotIn("grundlinje", page)
+        self.assertIn("viewBox='0 0 760 ", svg)
+        kolumner = _stapel_kolumner(svg)
         for source in kallor:
             namn = source_label(source)
-            self.assertIn(namn, kolumner)
+            self.assertIn(namn, kolumner, namn)
             texter = kolumner[namn]["texter"]
             self.assertIn(("bar-varde", "0,0 %"), texter)
             self.assertIn(("bar-ny", "ny kvot"), texter)
-            grund = [bar for bar in kolumner[namn]["staplar"] if bar[0].startswith("bar-grund")]
-            self.assertEqual(len(grund), 1, namn)
-            self.assertGreater(grund[0][2], 2.0)
-            self.assertIn(series_class(source), grund[0][0])
+            self.assertFalse(kolumner[namn]["staplar"], namn)
+        ordning = (
+            "SuperGrok",
+            "App Builder",
+            "Build",
+            "Imagine",
+            "Ny Tjanst",
+            "Grok Bot",
+            "Codex vecka",
+            "Codex 5 h",
+        )
+        xs = [kolumner[namn]["x"] for namn in ordning]
+        self.assertEqual(xs, sorted(xs))
+        self.assertEqual(len(set(round(x, 1) for x in xs)), len(ordning))
+        super_tid = next(text for klass, text in kolumner["SuperGrok"]["texter"] if klass.startswith("bar-kvar"))
+        build_tid = next(text for klass, text in kolumner["Build"]["texter"] if klass.startswith("bar-kvar"))
+        self.assertEqual(super_tid, "5d 0h")
+        self.assertEqual(build_tid, super_tid)
         nu = page.split("<section class='now'>", 1)[1].split("</section>", 1)[0]
         self.assertEqual(nu.count(">ny kvot</p>"), len(kallor))
-        self.assertEqual(nu.count("grundlinje"), len(kallor))
-        self.assertIn(".bar-grund.s-supergrok { fill: #0f6e6e; stroke: none; }", page)
-        self.assertIn(".bar-grund.s-supergrok { fill: #5eead4; stroke: none; }", page)
-        self.assertIn(".grundlinje.s-grok-bot { background: #6b3f69; }", page)
-        self.assertIn(".bar-grund.s-okand { fill: #57534e; stroke: none; }", page)
 
     def test_okant_ger_okant_utan_stapel(self) -> None:
         matt = datetime(2026, 11, 12, 14, tzinfo=timezone.utc)
@@ -1166,7 +1185,8 @@ class NollKvotTest(unittest.TestCase):
             self.assertIn(("bar-okant", "okänt"), texter)
             self.assertFalse(kolumner[namn]["staplar"], namn)
             self.assertNotIn("ny kvot", " ".join(text for _, text in texter))
-        self.assertTrue(any(bar[0].startswith("bar-grund") for bar in kolumner["SuperGrok"]["staplar"]))
+        self.assertFalse(kolumner["SuperGrok"]["staplar"])
+        self.assertIn(("bar-varde", "0,0 %"), kolumner["SuperGrok"]["texter"])
         self.assertIn(("bar-ny", "ny kvot"), kolumner["SuperGrok"]["texter"])
         self.assertIn(".bar-okant { fill: var(--muted);", page)
         self.assertNotIn("94,0 % kvar", page)
@@ -1216,8 +1236,12 @@ class NollKvotTest(unittest.TestCase):
         self.assertNotIn("Gammal", kolumner)
         self.assertIn(("bar-ny", "ny kvot"), kolumner["Build"]["texter"])
         self.assertIn(("bar-ny", "ny kvot"), kolumner["Chatt"]["texter"])
-        self.assertTrue(any(bar[0].startswith("bar-grund") for bar in kolumner["Build"]["staplar"]))
-        self.assertFalse(any(bar[0].startswith("bar-grund") for bar in kolumner["Imagine"]["staplar"]))
+        self.assertFalse(kolumner["Build"]["staplar"])
+        self.assertFalse(kolumner["Chatt"]["staplar"])
+        self.assertTrue(kolumner["Imagine"]["staplar"])
+        self.assertNotIn("bar-grund", page)
+        xs = [kolumner[namn]["x"] for namn in ("SuperGrok", "Build", "Chatt", "Imagine")]
+        self.assertEqual(xs, sorted(xs))
         self.assertIn("Build 0,0 %", page)
         self.assertIn("Chatt 0,0 %", page)
         self.assertIn("<td>Build</td>", page)
@@ -1228,11 +1252,73 @@ class NollKvotTest(unittest.TestCase):
         chatt = next(artikel for artikel in artiklar if ">Chatt</h3>" in artikel)
         imagine = next(artikel for artikel in artiklar if ">Imagine</h3>" in artikel)
         self.assertIn("ny kvot", build)
-        self.assertIn("grundlinje", build)
+        self.assertNotIn("grundlinje", build)
         self.assertIn("ny kvot", chatt)
         self.assertNotIn("ny kvot", imagine)
         self.assertNotIn("Gammal", nu)
 
+    def test_manga_delkvoter_far_egen_kolumn_utan_krock(self) -> None:
+        now = datetime(2026, 11, 14, 12, tzinfo=timezone.utc)
+        reset = now + timedelta(days=4)
+        week = "USAGE_PERIOD_TYPE_WEEKLY"
+        kallor = ["supergrok", "grok-bot", "codex:vecka", "codex:5h"]
+        delkvoter = [f"supergrok:GrokProdukt{i:02d}LangtNamn" for i in range(14)]
+        delkvoter.append("supergrok:video_studio")
+        kallor[1:1] = delkvoter
+        rows = []
+        for source in kallor:
+            procent = 0 if source in ("supergrok:GrokProdukt00LangtNamn", "supergrok:video_studio") else 12
+            if source == "codex:5h":
+                ater, period = now + timedelta(hours=3), "5h"
+            else:
+                ater, period = reset, week
+            rows.append(_kvot(now, source, procent, ater, period))
+        page = render(rows, now=now)
+        svg = _stapel_svg(page)
+        self.assertIn("max-width:none", svg)
+        self.assertGreater(int(re.search(r"viewBox='0 0 (\d+)", svg).group(1)), 760)
+        namn = re.findall(
+            r"<text class='axis' x='([0-9.]+)' y='[0-9.]+' text-anchor='middle' style='font-size:([0-9.]+)px'>([^<]*)</text>",
+            svg,
+        )
+        namn.sort(key=lambda item: float(item[0]))
+        self.assertEqual(namn[0][2], "SuperGrok")
+        self.assertEqual([item[2] for item in namn[-3:]], ["Grok Bot", "Codex vecka", "Codex 5 h"])
+        font = float(namn[0][1])
+        for fore, efter in zip(namn, namn[1:]):
+            avstand = float(efter[0]) - float(fore[0])
+            behov = (len(fore[2]) + len(efter[2])) / 2 * font * 0.5
+            self.assertGreaterEqual(avstand, behov, f"{fore[2]} / {efter[2]}")
+        kolumner = _stapel_kolumner(svg)
+        noll = source_label("supergrok:GrokProdukt00LangtNamn")
+        okand = source_label("supergrok:video_studio")
+        self.assertEqual(okand, "video studio")
+        for namn_noll in (noll, okand):
+            self.assertIn(namn_noll, kolumner)
+            self.assertFalse(kolumner[namn_noll]["staplar"], namn_noll)
+            self.assertIn(("bar-ny", "ny kvot"), kolumner[namn_noll]["texter"])
+            self.assertIn(("bar-varde", "0,0 %"), kolumner[namn_noll]["texter"])
+        self.assertLess(kolumner["SuperGrok"]["x"], kolumner[noll]["x"])
+        self.assertLess(kolumner[okand]["x"], kolumner["Grok Bot"]["x"])
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KandaDelkvoterEfterResetTest(unittest.TestCase):
+    def test_kand_delkvot_saknas_visas_som_ny_kvot(self):
+        from datetime import datetime, timedelta, timezone
+        from ai_matare.db import Row
+        from ai_matare import report
+        now = datetime(2026, 11, 17, 14, 0, tzinfo=timezone.utc)
+        reset = now + timedelta(days=6)
+        def r(t, kalla, pct):
+            return Row(t, kalla, pct, reset, None, None, "vecka", True, None)
+        old = now - timedelta(days=1)
+        rows = [r(old, "supergrok", 8.0), r(old, "supergrok:imagine", 3.0), r(old, "supergrok:build", 5.0),
+                r(now, "supergrok", 0.0)]
+        html = report._stapel(rows, now)
+        self.assertIn(report.source_label("supergrok:imagine"), html)
+        self.assertIn(report.source_label("supergrok:build"), html)
+        self.assertGreaterEqual(html.count("ny kvot"), 3)
