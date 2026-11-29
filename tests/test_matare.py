@@ -1202,6 +1202,49 @@ class NollKvotTest(unittest.TestCase):
         self.assertIn("Ingen mätning i aktuellt fönster", nu)
         self.assertIn("100,0 % kvar", nu)
 
+    def test_tillfalligt_fel_behaller_senaste_bra_siffra(self) -> None:
+        bra = datetime(2026, 11, 29, 19, 18, tzinfo=timezone.utc)
+        fel = datetime(2026, 11, 29, 19, 33, tzinfo=timezone.utc)
+        now = fel
+        reset = datetime(2026, 12, 1, 21, 14, tzinfo=timezone.utc)
+        week = "USAGE_PERIOD_TYPE_WEEKLY"
+        rows = [
+            _kvot(bra, "grok-bot", 53.1, reset, week),
+            Row(fel, "grok-bot", None, None, None, None, None, False, "tidsgräns"),
+            _kvot(fel, "supergrok", 15.0, fel + timedelta(days=1, hours=11), week),
+            _kvot(fel, "supergrok:GrokBuild", 14.0, fel + timedelta(days=1, hours=11), week),
+        ]
+        page = render(rows, now=now)
+        kolumner = _stapel_kolumner(_stapel_svg(page))
+        grok = kolumner["Grok Bot"]
+        self.assertIn(("bar-varde", "53,1 %"), grok["texter"])
+        self.assertNotIn(("bar-okant", "okänt"), grok["texter"])
+        self.assertIn(("bar-alder", "för 15 min"), grok["texter"])
+        self.assertTrue(any(klass == "bar-nu" for klass, _x, _h in grok["staplar"]))
+        nu = page.split("<section class='now'>", 1)[1].split("</section>", 1)[0]
+        self.assertIn("53,1 %", nu)
+        self.assertIn("tidsgräns", nu)
+        self.assertIn("Visar senaste giltiga siffra", nu)
+        self.assertIn("Dataålder 15 min", nu)
+        artikel = nu.split("Grok Bot", 1)[1].split("</article>", 1)[0]
+        self.assertNotIn(">okänt</p>", artikel)
+
+    def test_utgånget_fonster_ersätts_inte_av_gammal_siffra(self) -> None:
+        bra = datetime(2026, 11, 28, 18, 54, tzinfo=timezone.utc)
+        reset = datetime(2026, 11, 28, 23, 45, tzinfo=timezone.utc)
+        fel = datetime(2026, 11, 29, 19, 33, tzinfo=timezone.utc)
+        now = fel
+        rows = [
+            _kvot(bra, "codex:5h", 2.0, reset, "5h"),
+            Row(fel, "codex:5h", None, None, None, None, None, False, "tidsgräns"),
+        ]
+        page = render(rows, now=now)
+        kolumner = _stapel_kolumner(_stapel_svg(page))
+        texter = kolumner["Codex 5 h"]["texter"]
+        self.assertIn(("bar-okant", "okänt"), texter)
+        self.assertFalse(kolumner["Codex 5 h"]["staplar"])
+        self.assertFalse(any(klass == "bar-alder" for klass, _text in texter))
+
     def test_noll_delkvot_finns_kvar_i_rapporten(self) -> None:
         snap = parse_billing(
             {

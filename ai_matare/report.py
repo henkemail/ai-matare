@@ -243,24 +243,70 @@ def _ar_ny_kvot(row: Row, now: datetime) -> bool:
     return _fmt_pct(float(row.procent_anvant)) == "0,0 %"
 
 
+def _tillfalligt_fel(row: Row) -> bool:
+    """Mätningen gick inte att läsa. Skiljs från utgånget fönster, som har en siffra."""
+    return not row.ok or row.procent_anvant is None
+
+
+def _senaste_bra_i_fonster(rows: list[Row], kalla: str, now: datetime) -> Row | None:
+    """Senaste lyckade mätningen för källan vars kvotfönster fortfarande gäller."""
+    best: Row | None = None
+    for row in rows:
+        if row.kalla != kalla or _tillfalligt_fel(row) or _utgangen(row, now):
+            continue
+        if best is None or _aware(row.tid) >= _aware(best.tid):
+            best = row
+    return best
+
+
+def _rena_aldre_delposter(latest: dict[str, Row]) -> dict[str, Row]:
+    """Delposter som inte kom med i senaste SuperGrok-svaret tas bort."""
+    total = latest.get("supergrok")
+    if total is None:
+        return latest
+    out = dict(latest)
+    for source in [key for key in latest if key.startswith("supergrok:")]:
+        if _aware(latest[source].tid) < _aware(total.tid):
+            del out[source]
+    return out
+
+
+def _senaste_rad_per_kalla(rows: list[Row], *, bara_ok: bool) -> dict[str, Row]:
+    latest: dict[str, Row] = {}
+    for row in rows:
+        if bara_ok and _tillfalligt_fel(row):
+            continue
+        prev = latest.get(row.kalla)
+        if prev is None or _aware(row.tid) >= _aware(prev.tid):
+            latest[row.kalla] = row
+    return latest
+
+
 def _senaste_per_kalla(rows: list[Row], *, bara_ok: bool) -> dict[str, Row]:
     """Senaste raden per källa. Delposter som inte kom med i senaste SuperGrok-svaret tas bort.
 
     En delpost med mätt 0 % som finns i det senaste svaret behålls.
     """
+    return _rena_aldre_delposter(_senaste_rad_per_kalla(rows, bara_ok=bara_ok))
+
+
+def _visa_per_kalla(rows: list[Row], now: datetime) -> tuple[dict[str, Row], dict[str, Row]]:
+    """Senaste raden per källa, där ett tillfälligt fel får falla tillbaka på senaste giltiga siffra.
+
+    Utgånget fönster ersätts inte. Andra dicten mappar källa till felraden som hoppades över.
+    """
+    rak = _senaste_rad_per_kalla(rows, bara_ok=False)
     latest: dict[str, Row] = {}
-    for row in rows:
-        if bara_ok and (not row.ok or row.procent_anvant is None):
-            continue
-        prev = latest.get(row.kalla)
-        if prev is None or _aware(row.tid) >= _aware(prev.tid):
-            latest[row.kalla] = row
-    total = latest.get("supergrok")
-    if total is not None:
-        for source in [key for key in latest if key.startswith("supergrok:")]:
-            if _aware(latest[source].tid) < _aware(total.tid):
-                del latest[source]
-    return latest
+    hoppade: dict[str, Row] = {}
+    for kalla, row in rak.items():
+        if _tillfalligt_fel(row):
+            bra = _senaste_bra_i_fonster(rows, kalla, now)
+            if bra is not None:
+                latest[kalla] = bra
+                hoppade[kalla] = row
+                continue
+        latest[kalla] = row
+    return _rena_aldre_delposter(latest), hoppade
 
 
 def _delar_text(latest: dict[str, Row]) -> str:
@@ -415,7 +461,7 @@ def _table(rows: list[Row], kind: str, heading: str) -> str:
 
 
 def _latest(rows: list[Row], now: datetime) -> str:
-    latest = _senaste_per_kalla(rows, bara_ok=False)
+    latest, hoppade = _visa_per_kalla(rows, now)
     if not latest:
         return (
             "<section class='card'><h2>Just nu</h2>"
@@ -442,6 +488,15 @@ def _latest(rows: list[Row], now: datetime) -> str:
         if source.startswith("codex:"):
             age = f"<p class='meta'>Dataålder {_esc(format_alder(alder_sekunder(row.tid, now)))}</p>"
             mattad = f" senast mätt kl. {_local(row.tid).strftime('%H:%M')}"
+        elif source in hoppade:
+            age = f"<p class='meta'>Dataålder {_esc(format_alder(alder_sekunder(row.tid, now)))}</p>"
+        fel_html = ""
+        if source in hoppade:
+            fel = hoppade[source].fel or "senaste mätningen misslyckades"
+            fel_html = (
+                f"<p class='meta'>Senaste försöket misslyckades ({_esc(fel)}). "
+                "Visar senaste giltiga siffra.</p>"
+            )
         ny = _ar_ny_kvot(row, now)
         ny_html = "<p class='ny-kvot'>ny kvot</p>" if ny else ""
         cards.append(
@@ -455,6 +510,7 @@ def _latest(rows: list[Row], now: datetime) -> str:
             f"<p class='meta'>Senast {_esc(_local(row.tid).strftime('%Y-%m-%d %H:%M'))}</p>"
             f"{delar}"
             f"{age}"
+            f"{fel_html}"
             f"{codex_not}"
             "</article>"
         )
@@ -727,9 +783,10 @@ def _stapel(rows: list[Row], now: datetime) -> str:
     """Stapel per kvot. Fylld del är läget nu, streckad del prognosen vid reset.
 
     En mätt 0 % får siffran och etiketten ny kvot, men ingen stapel.
-    Okänt ritas inte heller. Varje delkvot i senaste svaret har en egen kolumn.
+    Okänt ritas inte heller. Ett tillfälligt fel ritar senaste giltiga siffra
+    i fönstret, med ålder. Varje delkvot i senaste svaret har en egen kolumn.
     """
-    latest = _senaste_per_kalla(rows, bara_ok=False)
+    latest, hoppade = _visa_per_kalla(rows, now)
     if not latest:
         return ""
     tillagda = set(_med_kanda_delkvoter(rows, latest)) - set(latest)
@@ -755,6 +812,7 @@ def _stapel(rows: list[Row], now: datetime) -> str:
     y_ny = height - 86
     y_prognos = height - 68
     y_tid = height - 46
+    y_alder = height - 28
 
     def y_of(pct: float) -> float:
         clamped = min(max(pct, 0.0), _STAPEL_MAX)
@@ -767,8 +825,10 @@ def _stapel(rows: list[Row], now: datetime) -> str:
         "<div class='stapel-huvud'><h2>Användning</h2>"
         "<details class='info'><summary title='Förklaring' aria-label='Förklaring'>i</summary>"
         "<p class='note'>Fylld stapel är läget nu. En mätt 0 % visas som 0,0 % med etiketten "
-        "ny kvot och ingen stapel, så att en ny kvot inte ser ut som förbrukning. Saknas en "
-        "giltig siffra står det okänt, i grått och utan stapel. Varje SuperGrok-delkvot har en "
+        "ny kvot och ingen stapel, så att en ny kvot inte ser ut som förbrukning. Misslyckas en "
+        "mätning visas senaste giltiga siffra i samma fönster, med hur gammal den är under tiden "
+        "kvar. Finns ingen sådan, eller har fönstret återställts, står det okänt i grått och "
+        "utan stapel. Varje SuperGrok-delkvot har en "
         "egen stapel, även vid 0 %. Skickar API:t inga delposter efter en återställning visas "
         "tidigare kända delkvoter som ny kvot. Den streckade delen är prognosen vid reset, grön "
         "på eller under 100 % och röd över. Linjen är 100 %. Över 130 % kapas och får en pil. "
@@ -844,6 +904,13 @@ def _stapel(rows: list[Row], now: datetime) -> str:
             f"<text class='{kvar_klass}' x='{cx:.1f}' y='{y_tid:.1f}' text-anchor='middle'{stil}>"
             f"{_esc(kvar_text)}</text>"
         )
+        if source in hoppade:
+            alder_stil = f" style='font-size:{_css_px(min(9.0, font))}px'"
+            alder_text = f"för {format_alder(alder_sekunder(row.tid, now))}"
+            parts.append(
+                f"<text class='bar-alder' x='{cx:.1f}' y='{y_alder:.1f}' text-anchor='middle'{alder_stil}>"
+                f"{_esc(alder_text)}</text>"
+            )
     parts.append(
         f"<line class='taklinje' x1='{pad_l}' y1='{y100:.1f}' x2='{bredd_hel - pad_r}' y2='{y100:.1f}'/>"
     )
@@ -929,6 +996,7 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   .bar-okant {{ fill: var(--muted); font-size: 11px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
   .bar-kvar {{ fill: var(--muted); font-size: 11px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
   .bar-kvar.over {{ fill: var(--over); }}
+  .bar-alder {{ fill: var(--muted); font-size: 9px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
   .card {{ margin-top: 14px; overflow-x: auto; }}
   svg {{ width: 100%; height: auto; display: block; }}
   .chart-bg {{ fill: var(--chart); }}
