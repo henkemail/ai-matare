@@ -1,4 +1,4 @@
-"""Tar bort token-liknande text innan något skrivs till logg eller databas."""
+"""Strips token-like text before anything is written to a log or the database."""
 
 from __future__ import annotations
 

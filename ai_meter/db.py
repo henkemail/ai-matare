@@ -1,4 +1,7 @@
-"""Lokal SQLite. Filen ska ligga utanför repot."""
+"""Local SQLite. The file lives outside the repo.
+
+Column names stay as they were so an existing database needs no migration.
+"""
 
 from __future__ import annotations
 
@@ -39,23 +42,48 @@ class Row:
 
 
 def default_data_dir() -> Path:
-    override = os.environ.get("AI_MATARE_HOME", "").strip()
-    if override:
-        return Path(override)
-    return Path.home() / "Library" / "Application Support" / "ai-matare"
+    """Prefer AI_METER_HOME, then AI_MATARE_HOME, then an existing ai-matare folder.
+
+    A new default folder is used only when neither override is set and the old
+    directory does not exist. Nothing is copied or renamed.
+    """
+    for key in ("AI_METER_HOME", "AI_MATARE_HOME"):
+        override = os.environ.get(key, "").strip()
+        if override:
+            return Path(override)
+    legacy = Path.home() / "Library" / "Application Support" / "ai-matare"
+    if legacy.exists():
+        return legacy
+    return Path.home() / "Library" / "Application Support" / "ai-meter"
+
+
+def _legacy_names() -> bool:
+    """Old file names when the old env var or the old folder is in use.
+
+    AI_METER_HOME selects the new names even if the path ends with ai-matare.
+    AI_MATARE_HOME keeps matare.sqlite and rapport.html, which is what existing
+    installs and older instructions expect.
+    """
+    if os.environ.get("AI_METER_HOME", "").strip():
+        return False
+    if os.environ.get("AI_MATARE_HOME", "").strip():
+        return True
+    return default_data_dir().name == "ai-matare"
 
 
 def default_db_path() -> Path:
-    return default_data_dir() / "matare.sqlite"
+    name = "matare.sqlite" if _legacy_names() else "meter.sqlite"
+    return default_data_dir() / name
 
 
 def default_html_path() -> Path:
-    return default_data_dir() / "rapport.html"
+    name = "rapport.html" if _legacy_names() else "report.html"
+    return default_data_dir() / name
 
 
 def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Vänta högst 15 s på en annan körning som skriver, i stället för att hänga.
+    # Wait at most 15 s for another writer instead of hanging.
     conn = sqlite3.connect(path, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)

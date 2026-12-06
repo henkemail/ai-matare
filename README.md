@@ -4,7 +4,7 @@ A local quota meter for SuperGrok, Grok Bot, and Codex. It is a lightweight mete
 
 Starting point: [kDolphin/grok-usage](https://github.com/kDolphin/grok-usage) commit `4230e46cce7e56197da61c193c96fc7224cdf435`. SuperGrok and Grok Bot use the same login files and the same quota calls. Codex is read only from local logs. See [NOTICE.md](NOTICE.md).
 
-Built with Grok Build. The user interface and the reports are in Swedish.
+Built with Grok Build. The user interface and the reports are in English.
 
 ## What is measured
 
@@ -37,7 +37,7 @@ Clone the repo and stay in it. Do not fill in the paths in the plist template by
 ```bash
 git clone https://github.com/henkemail/ai-matare.git
 cd ai-matare
-bash scripts/installera.sh
+bash scripts/install.sh
 ```
 
 On macOS that script:
@@ -47,7 +47,7 @@ On macOS that script:
 3. saves the result as `~/Library/LaunchAgents/se.idealis.ai-matare.plist`
 4. starts the job in your user session (`gui/$UID`, not as root)
 
-The launchd label is `se.idealis.ai-matare`. The job runs `python3 matare.py samla` at load (`RunAtLoad`) and then every 900 seconds (`StartInterval` in the plist template). Each run is a short call and exits immediately.
+The launchd label is `se.idealis.ai-matare`. The job runs `python3 matare.py samla` at load (`RunAtLoad`) and then every 900 seconds (`StartInterval` in the plist template). `matare.py` is a thin shim over `meter.py`, and `samla` is an alias for `collect`, so an already installed job keeps working without a plist change. Each run is a short call and exits immediately. The older script names `scripts/installera.sh`, `starta.sh`, `stoppa.sh`, and `avinstallera.sh` call the English scripts.
 
 Open the report:
 
@@ -55,47 +55,47 @@ Open the report:
 open "$HOME/Library/Application Support/ai-matare/rapport.html"
 ```
 
-`AI_MATARE_HOME`, if set, overrides the data directory (see `ai_matare/db.py`). The database is then `$AI_MATARE_HOME/matare.sqlite` and the report is `$AI_MATARE_HOME/rapport.html`. Leave it unset to use `~/Library/Application Support/ai-matare/`.
+`AI_METER_HOME`, if set, overrides the data directory (see `ai_meter/db.py`). `AI_MATARE_HOME` is still honored when `AI_METER_HOME` is unset. If neither is set and `~/Library/Application Support/ai-matare/` already exists, that directory is kept, including `matare.sqlite` and `rapport.html`. A new install with no old directory uses `~/Library/Application Support/ai-meter/` (`meter.sqlite` and `report.html`). Nothing is copied or renamed.
 
 ## Start
 
 If the job is already installed but stopped:
 
 ```bash
-bash scripts/starta.sh
+bash scripts/start.sh
 ```
 
 One measurement without waiting for launchd:
 
 ```bash
-python3 matare.py samla
-python3 matare.py rapport
-python3 matare.py senaste
+python3 meter.py collect
+python3 meter.py report
+python3 meter.py latest
 ```
 
 | Command | What it does |
 | --- | --- |
-| `samla` | Fetch quotas and append a row |
-| `rapport` | Rebuild the HTML from the database |
-| `senaste` | Show the latest measurement |
-| `codex-manuell` | Save a Codex percent by hand |
+| `collect` (`samla`) | Fetch quotas and append a row |
+| `report` (`rapport`) | Rebuild the HTML from the database |
+| `latest` (`senaste`) | Show the latest measurement |
+| `codex-manual` (`codex-manuell`) | Save a Codex percent by hand |
 | `demo` | Build a sample report; does not touch real quotas |
 
 Codex when there is no fresh log line, as a manual fallback:
 
 ```bash
-python3 matare.py codex-manuell 19,5 vecka
-python3 matare.py codex-manuell 8
+python3 meter.py codex-manual 19,5 week
+python3 meter.py codex-manual 8
 ```
 
-`5h` is the default when the window is omitted. The percent must be from 0 to 100. A decimal comma is accepted.
+`5h` is the default when the window is omitted. `vecka` is still accepted as an alias for `week`. The percent must be from 0 to 100. A decimal comma is accepted. `python3 matare.py samla` and the other old subcommand names do the same work.
 
 ## Stop
 
 The job stops. The database stays.
 
 ```bash
-bash scripts/stoppa.sh
+bash scripts/stop.sh
 ```
 
 ## Uninstall
@@ -103,7 +103,7 @@ bash scripts/stoppa.sh
 Removes the plist and unloads the job. History is not deleted.
 
 ```bash
-bash scripts/avinstallera.sh
+bash scripts/uninstall.sh
 ```
 
 Delete the history yourself if you want to:
@@ -129,22 +129,22 @@ The SQLite file, logs, `.env`, and generated HTML that contains measurements are
 - Usage is how many percentage points the quota rose between two measurements
 - If the percent drops by more than one point, that counts as a reset, not as negative usage
 - The sources are separate pools. Do not add SuperGrok, Grok Bot, and Codex together
-- Codex shows data age, the time since the log timestamp. With no data the page says "Codex: ingen data än"
+- Codex shows data age, the time since the log timestamp. With no data the page says "Codex: no data yet"
 - The SuperGrok card lists every line item from the latest response and their sum, including those at 0%. Line items missing from the latest response are no longer shown
-- If a quota window has reset since the last measurement (for example Codex 5 h), or if the number could not be read, the page says "okänt" in muted grey and draws no bar. A measured 0% is different: the figure 0.0%, the label ny kvot, and no bar, in the chart and on the card. For an expired window it says "Ingen mätning i aktuellt fönster" and makes no forecast
+- If a quota window has reset since the last measurement (for example Codex 5 h), or if the number could not be read, the page says "unknown" in muted grey and draws no bar. A measured 0% is different: the figure 0.0%, the label new quota, and no bar, in the chart and on the card. For an expired window it says "No measurement in the current window" and makes no forecast
 - The page follows the system light or dark mode through `prefers-color-scheme` and CSS variables. Both modes are readable
 - The bookmark-bar icon is an embedded SVG meter. No external file and no network call
-- At the top: one bar per quota. The filled part is the current level, and a faint dashed part is the forecast at reset when one exists. A horizontal line sits at 100%. The forecast is green at or under the cap, red above. Above 130% it is clipped with an arrow and a label. Under the percents is the time left until reset, computed when the report is built: `1d 4h`, `5h 20m`, or `38m`. If the time is missing, or the window has expired, it shows –. The row is grey, and red if the forecast is over 100%. A sub-quota with no time of its own shows SuperGrok's. Every SuperGrok sub-quota from the latest response has its own bar, including at 0%, in the order SuperGrok, the sub-quotas, Grok Bot, Codex week, and Codex 5 h. A measured 0% has no bar, only the figure 0.0% and the label ny kvot. If there are many labels the text shrinks, and if needed the chart widens so they do not collide. Inline SVG, colors through the CSS variables
-- A weekly forecast for quotas with a week window. The period starts at reset minus seven days with 0% used. The main forecast is the average rate (latest percent divided by the time since the period start) drawn out to the reset date. The slope of the last 48 hours is mentioned if it differs by more than 20%. Green at or under 100%, red above, and then the time the cap is reached. Without a reset date it says "för lite data". Codex 5 h is not included
+- At the top: one bar per quota. The filled part is the current level, and a faint dashed part is the forecast at reset when one exists. A horizontal line sits at 100%. The forecast is green at or under the cap, red above. Above 130% it is clipped with an arrow and a label. Under the percents is the time left until reset, computed when the report is built: `1d 4h`, `5h 20m`, or `38m`. If the time is missing, or the window has expired, it shows –. The row is grey, and red if the forecast is over 100%. A sub-quota with no time of its own shows SuperGrok's. Every SuperGrok sub-quota from the latest response has its own bar, including at 0%, in the order SuperGrok, the sub-quotas, Grok Bot, Codex week, and Codex 5 h. A measured 0% has no bar, only the figure 0.0% and the label new quota. If there are many labels the text shrinks, and if needed the chart widens so they do not collide. Inline SVG, colors through the CSS variables
+- A weekly forecast for quotas with a week window. The period starts at reset minus seven days with 0% used. The main forecast is the average rate (latest percent divided by the time since the period start) drawn out to the reset date. The slope of the last 48 hours is mentioned if it differs by more than 20%. Green at or under 100%, red above, and then the time the cap is reached. Without a reset date it says "not enough data". Codex 5 h is not included
 
 ## Try it without real quotas
 
 ```bash
-python3 matare.py demo
-open .demo/rapport.html
+python3 meter.py demo
+open .demo/report.html
 ```
 
-`python3 matare.py demo` writes only under `.demo/` (by default `.demo/matare.sqlite` and `.demo/rapport.html`) and does not touch the real database. The sample data is labeled as such.
+`python3 meter.py demo` writes only under `.demo/` (by default `.demo/meter.sqlite` and `.demo/report.html`) and does not touch the real database. The sample data is labeled as such.
 
 ## Tests
 
@@ -156,12 +156,12 @@ python3 -m unittest discover -s tests
 
 ## Time limits
 
-A collection run should never hang. Network calls time out at 12–20 s, the keychain (`security`) and `openssl` at 10 s, SQLite waits at most 15 s for a lock, and the whole `samla` run is aborted after 120 s. Network calls and the keychain run before the database is locked, so a slow source does not block the next run.
+A collection run should never hang. Network calls time out at 12–20 s, the keychain (`security`) and `openssl` at 10 s, SQLite waits at most 15 s for a lock, and the whole `collect` run is aborted after 120 s. Network calls and the keychain run before the database is locked, so a slow source does not block the next run.
 
 ## Codex
 
-`python3 matare.py samla` reads the latest quota in `~/.codex/sessions` and stores two sources when the log has both: `Codex 5 h` and `Codex vecka`. The figures are `used_percent`, `resets_at`, and the line's timestamp.
+`python3 meter.py collect` reads the latest quota in `~/.codex/sessions` and stores two sources when the log has both: `Codex 5 h` and `Codex week` (stored as `codex:vecka` so older rows stay in the same series). The figures are `used_percent`, `resets_at`, and the line's timestamp.
 
-The Codex boxes are marked "Endast Codex CLI, kan underskatta". The ChatGPT quota is shared with Hermes (GPT models), and that usage does not appear in the Codex logs. There is no approved automatic source for the whole account's usage: the only one is `wham/usage` with a token from `~/.codex/auth.json`, and both are forbidden here.
+The Codex boxes are marked "Codex CLI only, may underestimate". The ChatGPT quota is shared with Hermes (GPT models), and that usage does not appear in the Codex logs. There is no approved automatic source for the whole account's usage: the only one is `wham/usage` with a token from `~/.codex/auth.json`, and both are forbidden here.
 
-The unofficial call `chatgpt.com/backend-api/wham/usage` is deliberately not wired up. If a log line is missing, you can enter the percent by hand with `codex-manuell`. That fallback has no reset time, so the weekly forecast then says "för lite data" until a log has supplied a reset date.
+The unofficial call `chatgpt.com/backend-api/wham/usage` is deliberately not wired up. If a log line is missing, you can enter the percent by hand with `codex-manual`. That fallback has no reset time, so the weekly forecast then says "not enough data" until a log has supplied a reset date.

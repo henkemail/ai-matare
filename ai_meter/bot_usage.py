@@ -1,8 +1,8 @@
-"""Grok Bot-kvot. Samma användningsanrop som BotUsageFetcher i kDolphin/grok-usage.
+"""Grok Bot quota. The same usage call as BotUsageFetcher in kDolphin/grok-usage.
 
-Procent och återställning kommer från GetSandUsageStatus. grok-usage gör även
-tre valfria anrop för på-köpet-saldo och åtkomststatus. De ändrar inte
-procenten, så mätaren hoppar över dem för att hålla körningen kort.
+Percent and reset come from GetSandUsageStatus. grok-usage also makes
+three optional calls for bonus balance and access status. They do not change
+the percent, so this meter skips them to keep the run short.
 """
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from ai_matare.http_util import HttpError, request_json
-from ai_matare.redact import redact
+from ai_meter.http_util import HttpError, request_json
+from ai_meter.redact import redact
 
 USAGE_URL = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus"
 
@@ -54,13 +54,13 @@ def _parse_date(value: Any) -> datetime | None:
 
 def parse_usage(payload: Any) -> BotSnapshot:
     if not isinstance(payload, dict):
-        raise BotUsageError("oväntat Bot-svar")
+        raise BotUsageError("unexpected Bot response")
     percent = _number(payload.get("usagePercent"))
     if percent is None:
         if payload.get("currentPeriodStart") is not None or payload.get("nextResetTimestampUtc") is not None:
             percent = 0.0
         else:
-            raise BotUsageError("Bot-svaret saknar användningsprocent")
+            raise BotUsageError("the Bot response has no usage percent")
     plan = payload.get("grokPlanLabel")
     return BotSnapshot(
         used_percent=percent,

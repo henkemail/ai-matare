@@ -1,7 +1,7 @@
-"""Visningsnamn. Inga nätverk.
+"""Display names. No network.
 
-Tabellerna här ger bara snyggare namn. Okända delposter visas ändå, med ett
-namn som härleds ur nyckeln (GrokNyTjanst blir "Ny Tjanst").
+These tables only supply nicer names. Unknown line items are still shown, with a
+name derived from the key (GrokNyTjanst becomes "Ny Tjanst").
 """
 
 from __future__ import annotations
@@ -11,9 +11,9 @@ import re
 _PRODUCTS = {
     "GrokBuild": "Build",
     "GrokAppBuilder": "App Builder",
-    "GrokChat": "Chatt",
+    "GrokChat": "Chat",
     "GrokImagine": "Imagine",
-    "GrokVoice": "Röst",
+    "GrokVoice": "Voice",
     "GrokAPI": "API",
     "API": "API",
     "Api": "API",
@@ -38,7 +38,7 @@ def source_label(source: str) -> str:
     if source == "codex:5h":
         return "Codex 5 h"
     if source == "codex:vecka":
-        return "Codex vecka"
+        return "Codex week"
     if source == "codex":
         return "Codex"
     if source.startswith("supergrok:"):
@@ -48,7 +48,7 @@ def source_label(source: str) -> str:
 
 
 def product_name(key: str) -> str:
-    """Läsbart namn ur en okänd produktnyckel, utan specialfall per tjänst."""
+    """Readable name from an unknown product key, with no per-service special cases."""
     text = key.strip()
     if text.startswith("Grok") and len(text) > 4:
         text = text[4:]
@@ -59,7 +59,7 @@ def product_name(key: str) -> str:
 
 
 def source_sort_key(source: str) -> tuple[int, str]:
-    """SuperGrok först, sedan alla dess delposter (även okända), sedan övriga."""
+    """SuperGrok first, then every line item (including unknown ones), then the rest."""
     order = {
         "supergrok": 0,
         "grok-bot": 2,
@@ -79,8 +79,8 @@ def plan_label(tier: str | None) -> str | None:
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", tier)
 
 
-# Fasta färger, högst en per känd källa. Okända blir bläckgrå.
-# Mörka varianter är ljusare så att linjerna syns på mörk bakgrund.
+# Fixed colors, one per known source. Unknown sources are ink grey.
+# Dark-mode variants are lighter so the lines show on a dark background.
 COLORS = {
     "supergrok": "#0f6e6e",
     "supergrok:GrokBuild": "#b45309",
@@ -110,8 +110,8 @@ def color_for(source: str) -> str:
 
 
 def series_class(source: str) -> str:
-    """CSS-klass för en källa. Okända delar klass så att temat kan byta färg."""
+    """CSS class for a source. Unknown sources share a class so the theme can recolor them."""
     if source not in COLORS:
-        return "s-okand"
+        return "s-unknown"
     slug = "".join(ch.lower() if ch.isalnum() else "-" for ch in source)
     return "s-" + slug

@@ -1,4 +1,4 @@
-"""En mätomgång: läs lokal inloggning, hämta kvot, skriv en rad per källa."""
+"""One collection pass: read the local login, fetch the quota, write one row per source."""
 
 from __future__ import annotations
 
@@ -7,37 +7,37 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from ai_matare.bot_auth import BotAuthError, load_valid_access_token
-from ai_matare.bot_usage import BotUsageError, fetch_bot_usage
-from ai_matare.codex_usage import CodexWindow, latest_snapshot
-from ai_matare.db import connect, insert_row, load_rows
-from ai_matare.grok_auth import GrokAuthError, load_valid_credential, refresh_credential
-from ai_matare.grok_usage import GrokUsageError, fetch_plan_tier, fetch_usage
-from ai_matare.labels import source_label
-from ai_matare.redact import redact
-from ai_matare.report import alder_sekunder, format_alder, write_html
+from ai_meter.bot_auth import BotAuthError, load_valid_access_token
+from ai_meter.bot_usage import BotUsageError, fetch_bot_usage
+from ai_meter.codex_usage import CodexWindow, latest_snapshot
+from ai_meter.db import connect, insert_row, load_rows
+from ai_meter.grok_auth import GrokAuthError, load_valid_credential, refresh_credential
+from ai_meter.grok_usage import GrokUsageError, fetch_plan_tier, fetch_usage
+from ai_meter.labels import source_label
+from ai_meter.redact import redact
+from ai_meter.report import alder_sekunder, format_alder, write_html
 
 
 def _lock(conn) -> None:
     conn.execute("BEGIN IMMEDIATE")
 
 
-class _Buffert:
-    """Samlar rader i minnet medan nätanropen pågår.
+class _Buffer:
+    """Holds rows in memory while network calls run.
 
-    Förut låstes databasen före nätanropen. Hängde ett anrop (nätverk eller
-    nyckelringen) stod låset kvar och nästa körning fick "database is locked".
-    Nu hålls skrivlåset bara när raderna skrivs.
+    The database used to be locked before the network calls. If a call hung
+    (network or keychain) the lock stayed and the next run got "database is locked".
+    The write lock is now held only while the rows are written.
     """
 
     def __init__(self) -> None:
-        self.anrop: list[tuple[str, tuple]] = []
+        self.calls: list[tuple[str, tuple]] = []
 
     def execute(self, sql: str, params: tuple = ()) -> None:
-        self.anrop.append((sql, tuple(params)))
+        self.calls.append((sql, tuple(params)))
 
-    def skriv_till(self, conn) -> None:
-        for sql, params in self.anrop:
+    def write_to(self, conn) -> None:
+        for sql, params in self.calls:
             conn.execute(sql, params)
 
 
@@ -93,7 +93,7 @@ def collect_grok(conn, now: datetime, *, auth_path: Path | None = None) -> list[
         ok=True,
         fel=None,
     )
-    notes.append(f"SuperGrok: {snap.used_percent:.1f} % använt")
+    notes.append(f"SuperGrok: {snap.used_percent:.1f}% used")
     for product in snap.products:
         insert_row(
             conn,
@@ -138,7 +138,7 @@ def collect_bot(conn, now: datetime) -> list[str]:
         ok=True,
         fel=None,
     )
-    return [f"Grok Bot: {snap.used_percent:.1f} % använt"]
+    return [f"Grok Bot: {snap.used_percent:.1f}% used"]
 
 
 def _aware(dt: datetime) -> datetime:
@@ -166,7 +166,7 @@ def _redan_sparad(conn, kalla: str, tid: datetime, procent: float) -> bool:
     return observed == stored and abs(float(record["procent_anvant"]) - float(procent)) < 1e-6
 
 
-def _spara_codex(conn, kalla: str, observed: datetime, window: CodexWindow, periodtyp: str) -> None:
+def _save_codex(conn, kalla: str, observed: datetime, window: CodexWindow, periodtyp: str) -> None:
     if _redan_sparad(conn, kalla, observed, window.used_percent):
         return
     insert_row(
@@ -183,22 +183,22 @@ def _spara_codex(conn, kalla: str, observed: datetime, window: CodexWindow, peri
 
 
 def collect_codex(conn, now: datetime, *, sessions_dir: Path | None = None) -> list[str]:
-    """Läser senaste token_count ur sessionsloggarna. Inget nät och ingen auth-fil."""
+    """Reads the latest token_count from the session logs. No network and no auth file."""
     try:
         snap = latest_snapshot(sessions_dir)
     except Exception:
-        return ["Codex: ingen data än"]
+        return ["Codex: no data yet"]
     if snap is None or (snap.primary is None and snap.secondary is None):
-        return ["Codex: ingen data än"]
+        return ["Codex: no data yet"]
     age = format_alder(alder_sekunder(snap.observed_at, now))
     notes: list[str] = []
     if snap.primary is not None:
-        _spara_codex(conn, "codex:5h", snap.observed_at, snap.primary, "5h")
-        notes.append(f"Codex 5 h: {snap.primary.used_percent:.1f} % använt, dataålder {age}")
+        _save_codex(conn, "codex:5h", snap.observed_at, snap.primary, "5h")
+        notes.append(f"Codex 5 h: {snap.primary.used_percent:.1f}% used, data age {age}")
     if snap.secondary is not None:
-        _spara_codex(conn, "codex:vecka", snap.observed_at, snap.secondary, "USAGE_PERIOD_TYPE_WEEKLY")
-        notes.append(f"Codex vecka: {snap.secondary.used_percent:.1f} % använt, dataålder {age}")
-    return notes or ["Codex: ingen data än"]
+        _save_codex(conn, "codex:vecka", snap.observed_at, snap.secondary, "USAGE_PERIOD_TYPE_WEEKLY")
+        notes.append(f"Codex week: {snap.secondary.used_percent:.1f}% used, data age {age}")
+    return notes or ["Codex: no data yet"]
 
 
 def _parse_procent(raw: str) -> float:
@@ -206,9 +206,9 @@ def _parse_procent(raw: str) -> float:
     try:
         value = float(text)
     except ValueError as exc:
-        raise ValueError("Procent ska vara ett tal mellan 0 och 100.") from exc
+        raise ValueError("Percent must be a number from 0 to 100.") from exc
     if not math.isfinite(value) or value < 0 or value > 100:
-        raise ValueError("Procent ska vara ett tal mellan 0 och 100.")
+        raise ValueError("Percent must be a number from 0 to 100.")
     return value
 
 
@@ -218,9 +218,9 @@ def _parse_fonster(raw: str | None) -> str:
     key = raw.strip().lower().replace(" ", "")
     if key == "5h":
         return "5h"
-    if key == "vecka":
-        return "vecka"
-    raise ValueError("Fönster ska vara 5h eller vecka.")
+    if key in {"vecka", "week"}:
+        return "week"
+    raise ValueError("Window must be 5h or week.")
 
 
 def codex_manuell(
@@ -231,11 +231,11 @@ def codex_manuell(
     html_path: Path,
     now: datetime | None = None,
 ) -> str:
-    """Sparar en Codex-procent för hand. Läser inte loggar och anropar inte nätet."""
+    """Saves a Codex percent by hand. Does not read logs and does not call the network."""
     value = _parse_procent(procent)
     kind = _parse_fonster(fonster)
     clock = now or datetime.now(timezone.utc)
-    if kind == "vecka":
+    if kind == "week":
         kalla = "codex:vecka"
         periodtyp = "USAGE_PERIOD_TYPE_WEEKLY"
     else:
@@ -250,7 +250,7 @@ def codex_manuell(
             kalla=kalla,
             procent_anvant=value,
             aterstallning_tid=None,
-            plan="manuell",
+            plan="manual",
             periodtyp=periodtyp,
             ok=True,
             fel=None,
@@ -261,10 +261,10 @@ def codex_manuell(
         conn.close()
     write_html(html_path, rows, demo=False, now=clock)
     os.chmod(db_path, 0o600)
-    return f"{source_label(kalla)}: {value:.1f} % använt (manuellt)"
+    return f"{source_label(kalla)}: {value:.1f}% used (entered manually)"
 
 
-def samla(
+def collect(
     *,
     db_path: Path,
     html_path: Path,
@@ -273,14 +273,14 @@ def samla(
     sessions_dir: Path | None = None,
 ) -> list[str]:
     clock = now or datetime.now(timezone.utc)
-    # Nätanrop och nyckelring först, utan lås på databasen.
-    buffert = _Buffert()
+    # Network calls and the keychain first, without a lock on the database.
+    buffert = _Buffer()
     notes = collect_grok(buffert, clock, auth_path=auth_path)
     notes.extend(collect_bot(buffert, clock))
     conn = connect(db_path)
     try:
         _lock(conn)
-        buffert.skriv_till(conn)
+        buffert.write_to(conn)
         notes.extend(collect_codex(conn, clock, sessions_dir=sessions_dir))
         conn.commit()
         rows = load_rows(conn)
@@ -291,8 +291,11 @@ def samla(
     return notes
 
 
+samla = collect
+
+
 def demo(*, db_path: Path, html_path: Path, now: datetime | None = None) -> int:
-    """Två exempelpunkter med 15 minuters mellanrum, plus ett dygn bakåt så graferna syns."""
+    """Sample points every two hours for 48 hours, plus two points 15 minutes apart, so the charts show."""
     clock = now or datetime.now(timezone.utc)
     if db_path.exists():
         db_path.unlink()
@@ -308,13 +311,13 @@ def demo(*, db_path: Path, html_path: Path, now: datetime | None = None) -> int:
             ("codex:vecka", 22.0, 0.35),
         ]
         reset = clock + timedelta(days=3, hours=4)
-        # 48 timmar bakåt, varannan timme, plus två punkter med 15 minuters mellanrum.
+        # 48 hours back, every other hour, plus two points 15 minutes apart.
         moments = [clock - timedelta(hours=hours) for hours in range(48, 0, -2)]
         moments.append(clock - timedelta(minutes=15))
         moments.append(clock)
 
         def used_percent(source: str, hours_ago: float) -> float:
-            # SuperGrok klättrar, faller (återställning) och klättrar igen.
+            # SuperGrok climbs, drops (a reset), and climbs again.
             if source == "supergrok":
                 if hours_ago > 20:
                     return 62 + (48 - hours_ago) * 0.5

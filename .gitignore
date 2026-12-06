@@ -11,6 +11,8 @@ dist/
 .demo/
 rapport.html
 **/rapport.html
+report.html
+**/report.html
 __pycache__/
 *.py[cod]
 .venv/

@@ -1,4 +1,4 @@
-"""SuperGrok-inloggning, samma fil och förnyelse som kDolphin/grok-usage AuthStore."""
+"""SuperGrok login, the same file and refresh as kDolphin/grok-usage AuthStore."""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from ai_matare.http_util import HttpError, request_json
-from ai_matare.redact import redact
+from ai_meter.http_util import HttpError, request_json
+from ai_meter.redact import redact
 
-# Publikt OAuth-klient-id som Grok Build CLI och grok-usage använder. Ingen hemlighet.
+# Public OAuth client id used by the Grok Build CLI and grok-usage. Not a secret.
 OIDC_CLIENT_ID = "b1a00492-073a-47ea-816f-4c329264a828"
 OIDC_ISSUER = "https://auth.x.ai"
 TOKEN_URL = "https://auth.x.ai/oauth2/token"
@@ -69,13 +69,13 @@ def _iso(dt: datetime) -> str:
 def load_credential(path: Path | None = None) -> GrokCredential:
     url = path or auth_file()
     if not url.is_file():
-        raise GrokAuthError(f"saknar {url.name} (logga in med grok en gång)")
+        raise GrokAuthError(f"missing {url.name} (sign in with grok once)")
     try:
         root = json.loads(url.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise GrokAuthError("auth.json går inte att läsa") from exc
+        raise GrokAuthError("auth.json cannot be read") from exc
     if not isinstance(root, dict):
-        raise GrokAuthError("auth.json har oväntat format")
+        raise GrokAuthError("auth.json has an unexpected format")
 
     best_score = -1
     best: tuple[str, dict[str, Any]] | None = None
@@ -101,7 +101,7 @@ def load_credential(path: Path | None = None) -> GrokCredential:
             best_score = score
             best = (str(scope), value)
     if best is None:
-        raise GrokAuthError("ingen användbar SuperGrok-token i auth.json")
+        raise GrokAuthError("no usable SuperGrok token in auth.json")
     scope_key, entry = best
     token = entry.get("key") if isinstance(entry.get("key"), str) else ""
     refresh = entry.get("refresh_token") if isinstance(entry.get("refresh_token"), str) else None
@@ -124,7 +124,7 @@ def _write_entry(scope_key: str, entry: dict[str, Any], path: Path | None = None
         except (OSError, json.JSONDecodeError) as exc:
             raise GrokAuthError("kunde inte uppdatera auth.json") from exc
         if not isinstance(root, dict):
-            raise GrokAuthError("auth.json har oväntat format")
+            raise GrokAuthError("auth.json has an unexpected format")
     else:
         root = {}
     root[scope_key] = entry
@@ -139,7 +139,7 @@ def _write_entry(scope_key: str, entry: dict[str, Any], path: Path | None = None
 
 def refresh_credential(cred: GrokCredential, path: Path | None = None) -> GrokCredential:
     if not cred.refresh_token:
-        raise GrokAuthError("ingen refresh-token, kör grok en gång")
+        raise GrokAuthError("no refresh token; run grok once")
     client_id = cred.client_id or OIDC_CLIENT_ID
     try:
         payload = request_json(
@@ -157,12 +157,12 @@ def refresh_credential(cred: GrokCredential, path: Path | None = None) -> GrokCr
             timeout=20,
         )
     except HttpError as exc:
-        raise GrokAuthError(f"kunde inte förnya SuperGrok-token ({redact(str(exc))})") from None
+        raise GrokAuthError(f"could not refresh the SuperGrok token ({redact(str(exc))})") from None
     if not isinstance(payload, dict):
-        raise GrokAuthError("oväntat svar vid tokenförnyelse")
+        raise GrokAuthError("unexpected response while refreshing the token")
     access = payload.get("access_token")
     if not isinstance(access, str) or not access:
-        raise GrokAuthError("tokenförnyelse gav ingen access-token")
+        raise GrokAuthError("token refresh returned no access token")
     entry = dict(cred.entry)
     entry["key"] = access
     new_refresh = payload.get("refresh_token")

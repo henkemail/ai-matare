@@ -1,7 +1,7 @@
-"""Codex-kvot ur lokala sessionsloggar. Inga nätverk och ingen auth-fil.
+"""Codex quota from local session logs. No network and no auth file.
 
-Loggarna läses bakifrån, en rad i taget. Bara token_count-rader med
-rate_limits används. Procent, fönsterlängd och återställningstid behålls.
+The logs are read backwards, one line at a time. Only token_count lines with
+rate_limits are used. Percent, window length, and reset time are kept.
 """
 
 from __future__ import annotations
@@ -92,7 +92,7 @@ def parse_event(data: dict, fallback_time: datetime | None = None) -> CodexSnaps
 
 
 def latest_snapshot(sessions_dir: Path | None = None) -> CodexSnapshot | None:
-    """Senaste kvothändelsen. Nyaste filen först. None om inga loggar finns."""
+    """Latest quota event. Newest file first. None if there are no logs."""
     root = sessions_dir if sessions_dir is not None else default_sessions_dir()
     try:
         if not root.is_dir():
@@ -120,7 +120,7 @@ def latest_snapshot(sessions_dir: Path | None = None) -> CodexSnapshot | None:
 
 
 def iter_lines_reverse(path: Path, chunk_size: int = 128 * 1024):
-    """Rader från filslutet. Hela filen läses bara om träffen ligger först."""
+    """Lines from the end of the file. The whole file is read only if the hit is at the start."""
     with path.open("rb") as handle:
         handle.seek(0, 2)
         pos = handle.tell()

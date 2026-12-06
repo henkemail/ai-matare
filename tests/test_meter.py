@@ -1,4 +1,4 @@
-"""Enhetstester utan nätverk och utan riktiga token."""
+"""Unit tests with no network and no real tokens."""
 
 from __future__ import annotations
 
@@ -18,19 +18,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from ai_matare.aggregate import buckets  # noqa: E402
-from ai_matare.bot_auth import decrypt_safe_storage  # noqa: E402
-from ai_matare.bot_usage import parse_usage  # noqa: E402
-from ai_matare.codex_usage import latest_snapshot, parse_rate_limits_line  # noqa: E402
-from ai_matare.collect import collect_codex, demo  # noqa: E402
-from ai_matare.db import Row, connect, insert_row, load_rows  # noqa: E402
-from ai_matare.grok_auth import load_credential  # noqa: E402
-from ai_matare.grok_usage import parse_billing  # noqa: E402
-from ai_matare.labels import COLORS, DARK_COLORS, UNKNOWN_DARK, UNKNOWN_LIGHT, source_label  # noqa: E402
-from ai_matare.prognos import femtimmarsprognoser, prognoser  # noqa: E402
-from ai_matare.redact import redact  # noqa: E402
-from ai_matare.report import DARK_THEME, LIGHT_THEME, favicon_href, format_tid_kvar, render  # noqa: E402
-from matare import main  # noqa: E402
+from ai_meter.aggregate import buckets  # noqa: E402
+from ai_meter.bot_auth import decrypt_safe_storage  # noqa: E402
+from ai_meter.bot_usage import parse_usage  # noqa: E402
+from ai_meter.codex_usage import latest_snapshot, parse_rate_limits_line  # noqa: E402
+from ai_meter.collect import collect_codex, demo  # noqa: E402
+from ai_meter.db import Row, connect, insert_row, load_rows  # noqa: E402
+from ai_meter.grok_auth import load_credential  # noqa: E402
+from ai_meter.grok_usage import parse_billing  # noqa: E402
+from ai_meter.labels import COLORS, DARK_COLORS, UNKNOWN_DARK, UNKNOWN_LIGHT, source_label  # noqa: E402
+from ai_meter.prognos import femtimmarsprognoser, prognoser  # noqa: E402
+from ai_meter.redact import redact  # noqa: E402
+from ai_meter.report import DARK_THEME, LIGHT_THEME, favicon_href, format_tid_kvar, render  # noqa: E402
+from meter import main  # noqa: E402
 
 
 class RedactTest(unittest.TestCase):
@@ -123,7 +123,7 @@ class AggregateTest(unittest.TestCase):
             Row(start + timedelta(hours=3), "supergrok", 5, None, None, None, None, True, None),
             Row(start + timedelta(hours=4), "supergrok", 8, None, None, None, None, True, None),
         ]
-        day = buckets(rows, "dag")
+        day = buckets(rows, "day")
         self.assertEqual(len(day), 1)
         self.assertEqual(day[0].aterstallningar, 1)
         self.assertAlmostEqual(day[0].forbrukning, 10 + 5 + 3)
@@ -146,14 +146,14 @@ class ReportTest(unittest.TestCase):
             self.assertIn("grok-bot", sources)
             self.assertIn("supergrok:GrokBuild", sources)
             text = html_path.read_text(encoding="utf-8")
-            self.assertIn("Exempeldata", text)
+            self.assertIn("Sample data", text)
             self.assertNotIn("http://", text)
             self.assertNotIn("https://", text)
             self.assertNotIn("eyJ", text)
             page = render(rows, demo=True)
             self.assertIn("<svg", page)
-            self.assertIn("Förbrukning per vecka", page)
-            self.assertIn("Förbrukning per månad", page)
+            self.assertIn("Usage per week", page)
+            self.assertIn("Usage per month", page)
 
 
 def _kanal(value: int) -> float:
@@ -195,7 +195,7 @@ class TemaTest(unittest.TestCase):
         self.assertLess(dark_at, page.find("--ink: #f6f1e7"))
         self.assertIn("chart-bg", page)
         self.assertIn("s-supergrok", page)
-        self.assertIn("s-okand", page)
+        self.assertIn("s-unknown", page)
         self.assertNotIn("fill='#f7f3ea'", page)
         self.assertNotIn('fill="#f7f3ea"', page)
         self.assertNotIn("stroke='#e4dccb'", page)
@@ -364,7 +364,7 @@ class CodexLogTest(unittest.TestCase):
         self.assertIsNone(latest_snapshot(missing))
 
     def test_kallkod_anropar_inte_wham(self) -> None:
-        text = (ROOT / "ai_matare" / "codex_usage.py").read_text(encoding="utf-8")
+        text = (ROOT / "ai_meter" / "codex_usage.py").read_text(encoding="utf-8")
         self.assertNotIn("chatgpt.com", text)
         self.assertNotIn("wham", text)
         self.assertNotIn("auth.json", text)
@@ -444,8 +444,8 @@ class CodexInsamlingTest(unittest.TestCase):
                 by_source["codex:vecka"].aterstallning_tid,
                 datetime.fromtimestamp(1794424170, tz=timezone.utc),
             )
-            self.assertIn("Codex 5 h: 4.0 % använt, dataålder 2 h 5 min", notes)
-            self.assertIn("Codex vecka: 19.0 % använt, dataålder 2 h 5 min", again)
+            self.assertIn("Codex 5 h: 4.0% used, data age 2 h 5 min", notes)
+            self.assertIn("Codex week: 19.0% used, data age 2 h 5 min", again)
             blob = "\n".join(notes + again)
             for row in rows:
                 blob += f" {row.fel or ''} {row.plan or ''}"
@@ -453,14 +453,14 @@ class CodexInsamlingTest(unittest.TestCase):
             self.assertNotIn("HEMLIG-AUTH", blob)
             page = render(rows, now=now)
             self.assertIn("Codex 5 h", page)
-            self.assertIn("Codex vecka", page)
-            self.assertIn("Dataålder 2 h 5 min", page)
-            # 5 h-fönstret i loggen återställdes före "nu", så siffran gäller inte längre.
-            self.assertIn("Ingen mätning i aktuellt fönster", page)
-            self.assertNotIn("96,0 % kvar", page)
-            self.assertIn("81,0 % kvar", page)
-            self.assertIn("Endast Codex CLI, kan underskatta", page)
-            self.assertNotIn("Codex: ingen data än", page)
+            self.assertIn("Codex week", page)
+            self.assertIn("Data age 2 h 5 min", page)
+            # The 5 h window in the log reset before "now", so the figure no longer applies.
+            self.assertIn("No measurement in the current window", page)
+            self.assertNotIn("96.0% left", page)
+            self.assertIn("81.0% left", page)
+            self.assertIn("Codex CLI only, may underestimate", page)
+            self.assertNotIn("Codex: no data yet", page)
             self.assertNotIn(secret, page)
 
     def test_saknad_logg_ger_ingen_data(self) -> None:
@@ -472,16 +472,16 @@ class CodexInsamlingTest(unittest.TestCase):
                 rows = load_rows(conn)
             finally:
                 conn.close()
-        self.assertEqual(notes, ["Codex: ingen data än"])
+        self.assertEqual(notes, ["Codex: no data yet"])
         self.assertEqual(rows, [])
         page = render([], now=now)
-        self.assertIn("Codex: ingen data än", page)
+        self.assertIn("Codex: no data yet", page)
 
     def test_rapport_utan_codex_visar_tomt(self) -> None:
         now = datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc)
         rows = [Row(now, "supergrok", 10, None, None, None, "USAGE_PERIOD_TYPE_WEEKLY", True, None)]
         page = render(rows, now=now)
-        self.assertIn("Codex: ingen data än", page)
+        self.assertIn("Codex: no data yet", page)
         self.assertIn("SuperGrok", page)
 
     def test_demo_visar_codex_med_dataalder(self) -> None:
@@ -494,8 +494,8 @@ class CodexInsamlingTest(unittest.TestCase):
             )
             text = html_path.read_text(encoding="utf-8")
             self.assertIn("Codex 5 h", text)
-            self.assertIn("Codex vecka", text)
-            self.assertIn("Dataålder 0 min", text)
+            self.assertIn("Codex week", text)
+            self.assertIn("Data age 0 min", text)
 
     def test_manuellt_sparar_vecka_eller_5h(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -510,11 +510,11 @@ class CodexInsamlingTest(unittest.TestCase):
                     self.assertEqual(main(["codex-manuell", "8"]), 0)
                     self.assertEqual(main(["codex-manuell", "nej"]), 2)
                     self.assertEqual(main(["codex-manuell", "140", "5h"]), 2)
-                    self.assertEqual(main(["codex-manuell", "10", "månad"]), 2)
-                self.assertIn("Codex vecka: 19.5 % använt (manuellt)", out.getvalue())
-                self.assertIn("Codex 5 h: 8.0 % använt (manuellt)", out.getvalue())
-                self.assertIn("Procent ska vara ett tal mellan 0 och 100.", err.getvalue())
-                self.assertIn("Fönster ska vara 5h eller vecka.", err.getvalue())
+                    self.assertEqual(main(["codex-manuell", "10", "month"]), 2)
+                self.assertIn("Codex week: 19.5% used (entered manually)", out.getvalue())
+                self.assertIn("Codex 5 h: 8.0% used (entered manually)", out.getvalue())
+                self.assertIn("Percent must be a number from 0 to 100.", err.getvalue())
+                self.assertIn("Window must be 5h or week.", err.getvalue())
                 self.assertNotIn("nej", err.getvalue())
                 conn = connect(home / "matare.sqlite")
                 try:
@@ -526,9 +526,9 @@ class CodexInsamlingTest(unittest.TestCase):
                 self.assertEqual(rows[0].periodtyp, "USAGE_PERIOD_TYPE_WEEKLY")
                 self.assertEqual(rows[1].periodtyp, "5h")
                 html = (home / "rapport.html").read_text(encoding="utf-8")
-                self.assertIn("Codex vecka", html)
-                self.assertIn("Dataålder", html)
-                self.assertNotIn("Codex: ingen data än", html)
+                self.assertIn("Codex week", html)
+                self.assertIn("Data age", html)
+                self.assertNotIn("Codex: no data yet", html)
             finally:
                 if previous is None:
                     os.environ.pop("AI_MATARE_HOME", None)
@@ -574,8 +574,8 @@ class CodexInsamlingTest(unittest.TestCase):
                 text = out.getvalue()
                 self.assertIn("SuperGrok", text)
                 self.assertIn("Codex 5 h", text)
-                self.assertIn("dataålder", text)
-                self.assertNotIn("Codex: ingen data än", text)
+                self.assertIn("data age", text)
+                self.assertNotIn("Codex: no data yet", text)
             finally:
                 if previous is None:
                     os.environ.pop("AI_MATARE_HOME", None)
@@ -584,9 +584,9 @@ class CodexInsamlingTest(unittest.TestCase):
 
     def test_vagen_laser_inte_auth_wham_eller_hela_loggen(self) -> None:
         files = [
-            ROOT / "ai_matare" / "codex_usage.py",
-            ROOT / "ai_matare" / "collect.py",
-            ROOT / "matare.py",
+            ROOT / "ai_meter" / "codex_usage.py",
+            ROOT / "ai_meter" / "collect.py",
+            ROOT / "meter.py",
         ]
         for path in files:
             text = path.read_text(encoding="utf-8")
@@ -595,7 +595,7 @@ class CodexInsamlingTest(unittest.TestCase):
             self.assertNotIn("chatgpt.com", text)
             self.assertNotIn("codex/auth.json", text)
             self.assertNotIn(".codex/auth.json", text)
-        usage = (ROOT / "ai_matare" / "codex_usage.py").read_text(encoding="utf-8")
+        usage = (ROOT / "ai_meter" / "codex_usage.py").read_text(encoding="utf-8")
         self.assertNotIn("read_text", usage)
         self.assertNotIn("readlines", usage)
         self.assertNotIn("urlopen", usage)
@@ -629,14 +629,14 @@ class PrognosTest(unittest.TestCase):
         self.assertFalse(item.over_taket)
         self.assertIsNone(item.nar_taket)
         page = render(rows, now=start + timedelta(days=2))
-        self.assertIn("Veckoprognos", page)
-        self.assertIn("under taket", page)
-        self.assertIn("70,0 %", page)
+        self.assertIn("Weekly forecast", page)
+        self.assertIn("under the cap", page)
+        self.assertIn("70.0%", page)
         self.assertIn("linje-ok", page)
-        self.assertIn("taklinje", page)
+        self.assertIn("cap-line", page)
         self.assertIn("100 %", page)
-        self.assertIn("prognoslinje", page)
-        self.assertNotIn("för lite data", page)
+        self.assertIn("forecast-line", page)
+        self.assertNotIn("not enough data", page)
         self.assertNotIn("http://", page)
 
     def test_exakt_tak_ar_inte_over(self) -> None:
@@ -651,9 +651,9 @@ class PrognosTest(unittest.TestCase):
         self.assertFalse(item.over_taket)
         self.assertIsNone(item.nar_taket)
         page = render(rows, now=start + timedelta(days=2))
-        self.assertIn("på taket", page)
+        self.assertIn("at the cap", page)
         self.assertIn("linje-ok", page)
-        self.assertNotIn("över taket", page)
+        self.assertNotIn("over the cap", page)
 
     def test_linje_over_taket_ger_tidpunkt(self) -> None:
         start = datetime(2026, 11, 10, tzinfo=timezone.utc)
@@ -669,13 +669,13 @@ class PrognosTest(unittest.TestCase):
         assert item.nar_taket is not None
         self.assertAlmostEqual(item.nar_taket.timestamp(), (start + timedelta(days=4)).timestamp(), places=3)
         page = render(rows, now=start + timedelta(days=2))
-        self.assertIn("över taket", page)
-        self.assertIn("175,0 %", page)
-        self.assertIn("Taket nås", page)
+        self.assertIn("over the cap", page)
+        self.assertIn("175.0%", page)
+        self.assertIn("The cap is reached", page)
         self.assertIn(item.nar_taket.astimezone().strftime("%Y-%m-%d %H:%M"), page)
         self.assertIn("linje-over", page)
         self.assertIn("dot-over", page)
-        self.assertNotIn("för lite data", page)
+        self.assertNotIn("not enough data", page)
 
     def test_plata_andrar_inte_snittakten_men_48h_namns(self) -> None:
         start = datetime(2026, 11, 10, tzinfo=timezone.utc)
@@ -689,8 +689,8 @@ class PrognosTest(unittest.TestCase):
         self.assertAlmostEqual(item.prognos_48h or 0, 160.0, places=3)
         self.assertEqual(item.linje_vid_start, 0.0)
         page = render(rows, now=start + timedelta(days=6))
-        self.assertIn("70,0 %", page)
-        self.assertIn("Senaste 48 timmarna ger 160,0 %", page)
+        self.assertIn("70.0%", page)
+        self.assertIn("The last 48 hours project 160.0%", page)
 
     def test_gamla_punkter_utanfor_fonstren_raknas_inte(self) -> None:
         start = datetime(2026, 11, 1, tzinfo=timezone.utc)
@@ -742,11 +742,11 @@ class PrognosTest(unittest.TestCase):
         ]
         self.assertIsNone(prognoser(utan_reset)[0].prognos_procent)
         page = render(utan_reset, now=start)
-        self.assertIn("för lite data", page)
+        self.assertIn("not enough data", page)
         self.assertIn("SuperGrok", page)
-        self.assertNotIn("class='prognoslinje", page)
-        self.assertNotIn("över taket", page)
-        self.assertNotIn("under taket", page)
+        self.assertNotIn("class='forecast-line", page)
+        self.assertNotIn("over the cap", page)
+        self.assertNotIn("under the cap", page)
 
     def test_femtimmar_ingar_inte_i_veckoprognosen(self) -> None:
         start = datetime(2026, 11, 10, tzinfo=timezone.utc)
@@ -757,7 +757,7 @@ class PrognosTest(unittest.TestCase):
         ]
         self.assertEqual(prognoser(rows), [])
         page = render(rows, now=start)
-        self.assertNotIn("Veckoprognos", page)
+        self.assertNotIn("Weekly forecast", page)
 
     def test_codex_vecka_tas_med(self) -> None:
         start = datetime(2026, 11, 10, tzinfo=timezone.utc)
@@ -771,8 +771,8 @@ class PrognosTest(unittest.TestCase):
         self.assertAlmostEqual(found[0].prognos_procent or 0, 35.0, places=4)
         self.assertFalse(found[0].over_taket)
         page = render(rows, now=start + timedelta(days=1))
-        self.assertIn("Codex vecka", page)
-        self.assertIn("under taket", page)
+        self.assertIn("Codex week", page)
+        self.assertIn("under the cap", page)
         self.assertIn("linje-ok", page)
 
     def test_sekunder_till_aterstallning_racker(self) -> None:
@@ -801,8 +801,8 @@ class PrognosTest(unittest.TestCase):
         self.assertLessEqual(item.prognos_procent or 0, 90)
         self.assertFalse(item.over_taket)
         page = render(rows, now=senaste)
-        self.assertIn("72,3 %", page)
-        self.assertNotIn("Senaste 48 timmarna ger", page)
+        self.assertIn("72.3%", page)
+        self.assertNotIn("The last 48 hours project", page)
 
     def test_stapeldiagram_innehaller_alla_kallor(self) -> None:
         start = datetime(2026, 11, 12, 12, tzinfo=timezone.utc)
@@ -820,9 +820,9 @@ class PrognosTest(unittest.TestCase):
         page = render(rows, now=start)
         start_i = page.index("<svg class='stapel'")
         svg = page[start_i : page.index("</svg>", start_i)]
-        self.assertIn("taklinje", svg)
+        self.assertIn("cap-line", svg)
         self.assertIn(">100 %</text>", svg)
-        for name in ("SuperGrok", "Grok Bot", "Build", "App Builder", "Chatt", "Codex vecka", "Codex 5 h"):
+        for name in ("SuperGrok", "Grok Bot", "Build", "App Builder", "Chat", "Codex week", "Codex 5 h"):
             self.assertIn(f">{name}</text>", svg)
         self.assertIn("bar-forecast ok", svg)
         self.assertIn("bar-forecast over", svg)
@@ -833,10 +833,10 @@ class PrognosTest(unittest.TestCase):
         self.assertIn(".bar-forecast.over { fill: var(--over); stroke: var(--over); }", page)
         self.assertIn("fill-opacity: 0.16", page)
         self.assertLess(page.index("stapeldiagram"), page.index("<section class='now'>"))
-        self.assertLess(page.index("stapeldiagram"), page.index("Senaste 48 timmarna"))
+        self.assertLess(page.index("stapeldiagram"), page.index("Last 48 hours"))
 
     def test_codex_gammal_matning_raknas_till_nu(self) -> None:
-        """5 % kl. 15:22, periodstart 07:01, nu 21:00, 168 h ger ungefär 60 %."""
+        """5% at 15:22, period start 07:01, now 21:00, 168 h is about 60%."""
         dag = datetime(2026, 11, 13, tzinfo=timezone.utc)
         start = dag.replace(hour=7, minute=1)
         matt = dag.replace(hour=15, minute=22)
@@ -852,8 +852,8 @@ class PrognosTest(unittest.TestCase):
         self.assertFalse(item.over_taket)
         page = render(rows, now=now)
         klock = matt.astimezone().strftime("%H:%M")
-        self.assertIn(f"senast mätt kl. {klock}", page)
-        self.assertIn(f"{vantat:.1f}".replace(".", ",") + " %", page)
+        self.assertIn(f"last measured at {klock}", page)
+        self.assertIn(f"{vantat:.1f}"+ "%", page)
 
         reset_5 = start + timedelta(hours=5)
         matt_5 = dag.replace(hour=8, minute=1)
@@ -864,8 +864,8 @@ class PrognosTest(unittest.TestCase):
         vantat_5 = 10.0 * timedelta(hours=5).total_seconds() / elapsed_5
         self.assertAlmostEqual(item_5.prognos_procent or 0, vantat_5, places=4)
         page_5 = render(rows_5, now=now_5)
-        self.assertIn(f"senast mätt kl. {matt_5.astimezone().strftime('%H:%M')}", page_5)
-        self.assertNotIn("Veckoprognos", page_5)
+        self.assertIn(f"last measured at {matt_5.astimezone().strftime('%H:%M')}", page_5)
+        self.assertNotIn("Weekly forecast", page_5)
 
         grok = [_kvot(matt, "supergrok", 5, reset, "USAGE_PERIOD_TYPE_WEEKLY")]
         gammal = 5.0 * timedelta(hours=168).total_seconds() / (matt - start).total_seconds()
@@ -913,7 +913,7 @@ class AllaDelposterTest(unittest.TestCase):
         self.assertEqual(snap.used_percent, 8.0)
 
     def test_namn_for_kanda_och_okanda_nycklar(self) -> None:
-        from ai_matare.labels import source_label
+        from ai_meter.labels import source_label
 
         self.assertEqual(source_label("supergrok:GrokImagine"), "Imagine")
         self.assertEqual(source_label("supergrok:GrokAppBuilder"), "App Builder")
@@ -935,15 +935,15 @@ class AllaDelposterTest(unittest.TestCase):
             _kvot(now, "supergrok:GrokNyTjanst", 0, reset, week),
         ]
         page = render(rows, now=now)
-        self.assertIn("Delar: ", page)
-        self.assertIn("Imagine 5,0 %", page)
-        self.assertIn("Ny Tjanst 0,0 %", page)
-        self.assertIn("= 10,0 %", page)
+        self.assertIn("Parts: ", page)
+        self.assertIn("Imagine 5.0%", page)
+        self.assertIn("Ny Tjanst 0.0%", page)
+        self.assertIn("= 10.0%", page)
         start_i = page.index("<svg class='stapel'")
         svg = page[start_i : page.index("</svg>", start_i)]
         for name in ("SuperGrok", "Imagine", "Build", "App Builder", "Ny Tjanst"):
             self.assertIn(f">{name}</text>", svg)
-        # En delpost som inte kom med i senaste svaret visas inte längre.
+        # A line item missing from the latest response is no longer shown.
         self.assertNotIn("Gammal", svg)
         self.assertNotIn("Gammal", page.split("<section class='now'>", 1)[1].split("</section>", 1)[0])
 
@@ -957,11 +957,11 @@ class UtgangetFonsterTest(unittest.TestCase):
             _kvot(matt, "codex:vecka", 5, datetime(2026, 11, 19, 6, 1, tzinfo=timezone.utc), "USAGE_PERIOD_TYPE_WEEKLY"),
         ]
         page = render(rows, now=now)
-        self.assertIn("Ingen mätning i aktuellt fönster", page)
-        self.assertNotIn("94,0 % kvar", page)
-        self.assertNotIn("återställning om nu", page)
-        self.assertIn("95,0 % kvar", page)
-        self.assertIn("Endast Codex CLI, kan underskatta", page)
+        self.assertIn("No measurement in the current window", page)
+        self.assertNotIn("94.0% left", page)
+        self.assertNotIn("resets in now", page)
+        self.assertIn("95.0% left", page)
+        self.assertIn("Codex CLI only, may underestimate", page)
         item_5 = femtimmarsprognoser(rows, now)[0]
         self.assertTrue(item_5.utgangen)
         self.assertIsNone(item_5.prognos_procent)
@@ -970,7 +970,7 @@ class UtgangetFonsterTest(unittest.TestCase):
         self.assertIsNotNone(vecka.prognos_procent)
         start_i = page.index("<svg class='stapel'")
         svg = page[start_i : page.index("</svg>", start_i)]
-        self.assertIn(">okänt</text>", svg)
+        self.assertIn(">unknown</text>", svg)
 
 
 class TidKvarTest(unittest.TestCase):
@@ -1027,7 +1027,7 @@ class TidKvarTest(unittest.TestCase):
 
 class TidsgransTest(unittest.TestCase):
     def test_nyckelring_som_hanger_ger_fel_inte_hang(self) -> None:
-        import ai_matare.bot_auth as bot_auth
+        import ai_meter.bot_auth as bot_auth
 
         original = bot_auth.subprocess.run
 
@@ -1041,10 +1041,10 @@ class TidsgransTest(unittest.TestCase):
                 bot_auth._security_read("tjanst", "konto")
         finally:
             bot_auth.subprocess.run = original
-        self.assertIn("tidsgräns", str(ctx.exception))
+        self.assertIn("time limit", str(ctx.exception))
 
     def test_samla_haller_inte_las_under_natanrop(self) -> None:
-        import ai_matare.collect as collect
+        import ai_meter.collect as collect
 
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "matare.sqlite"
@@ -1061,7 +1061,7 @@ class TidsgransTest(unittest.TestCase):
                     other.close()
                 insert_row(conn, tid=now, kalla="supergrok", procent_anvant=10.0,
                            aterstallning_tid=None, plan=None, periodtyp=None, ok=True, fel=None)
-                return ["SuperGrok: 10.0 % använt"]
+                return ["SuperGrok: 10.0% used"]
 
             orig_grok, orig_bot = collect.collect_grok, collect.collect_bot
             collect.collect_grok = grok
@@ -1147,8 +1147,8 @@ class NollKvotTest(unittest.TestCase):
             namn = source_label(source)
             self.assertIn(namn, kolumner, namn)
             texter = kolumner[namn]["texter"]
-            self.assertIn(("bar-varde", "0,0 %"), texter)
-            self.assertIn(("bar-ny", "ny kvot"), texter)
+            self.assertIn(("bar-varde", "0.0%"), texter)
+            self.assertIn(("bar-ny", "new quota"), texter)
             self.assertFalse(kolumner[namn]["staplar"], namn)
         ordning = (
             "SuperGrok",
@@ -1157,7 +1157,7 @@ class NollKvotTest(unittest.TestCase):
             "Imagine",
             "Ny Tjanst",
             "Grok Bot",
-            "Codex vecka",
+            "Codex week",
             "Codex 5 h",
         )
         xs = [kolumner[namn]["x"] for namn in ordning]
@@ -1168,39 +1168,39 @@ class NollKvotTest(unittest.TestCase):
         self.assertEqual(super_tid, "5d 0h")
         self.assertEqual(build_tid, super_tid)
         nu = page.split("<section class='now'>", 1)[1].split("</section>", 1)[0]
-        self.assertEqual(nu.count(">ny kvot</p>"), len(kallor))
+        self.assertEqual(nu.count(">new quota</p>"), len(kallor))
 
     def test_okant_ger_okant_utan_stapel(self) -> None:
         matt = datetime(2026, 11, 12, 14, tzinfo=timezone.utc)
         now = datetime(2026, 11, 14, 14, tzinfo=timezone.utc)
         rows = [
             _kvot(matt, "codex:5h", 6, matt + timedelta(hours=4), "5h"),
-            Row(now, "grok-bot", None, None, None, None, None, False, "kunde inte läsa"),
+            Row(now, "grok-bot", None, None, None, None, None, False, "could not read"),
             _kvot(now, "supergrok", 0, now + timedelta(days=4), "USAGE_PERIOD_TYPE_WEEKLY"),
         ]
         page = render(rows, now=now)
         kolumner = _stapel_kolumner(_stapel_svg(page))
         for namn in ("Codex 5 h", "Grok Bot"):
             texter = kolumner[namn]["texter"]
-            self.assertIn(("bar-okant", "okänt"), texter)
+            self.assertIn(("bar-unknown", "unknown"), texter)
             self.assertFalse(kolumner[namn]["staplar"], namn)
-            self.assertNotIn("ny kvot", " ".join(text for _, text in texter))
+            self.assertNotIn("new quota", " ".join(text for _, text in texter))
         self.assertFalse(kolumner["SuperGrok"]["staplar"])
-        self.assertIn(("bar-varde", "0,0 %"), kolumner["SuperGrok"]["texter"])
-        self.assertIn(("bar-ny", "ny kvot"), kolumner["SuperGrok"]["texter"])
-        self.assertIn(".bar-okant { fill: var(--muted);", page)
-        self.assertNotIn("94,0 % kvar", page)
+        self.assertIn(("bar-varde", "0.0%"), kolumner["SuperGrok"]["texter"])
+        self.assertIn(("bar-ny", "new quota"), kolumner["SuperGrok"]["texter"])
+        self.assertIn(".bar-unknown { fill: var(--muted);", page)
+        self.assertNotIn("94.0% left", page)
         nu = page.split("<section class='now'>", 1)[1].split("</section>", 1)[0]
         artiklar = re.findall(r"<article class='meter[^']*'>(.*?)</article>", nu)
-        okanda = [artikel for artikel in artiklar if ">okänt</p>" in artikel]
+        okanda = [artikel for artikel in artiklar if ">unknown</p>" in artikel]
         self.assertEqual(len(okanda), 2)
         for artikel in okanda:
             self.assertNotIn("class='bar'", artikel)
             self.assertNotIn("grundlinje", artikel)
-            self.assertNotIn("ny kvot", artikel)
-        self.assertIn("kunde inte läsa", nu)
-        self.assertIn("Ingen mätning i aktuellt fönster", nu)
-        self.assertIn("100,0 % kvar", nu)
+            self.assertNotIn("new quota", artikel)
+        self.assertIn("could not read", nu)
+        self.assertIn("No measurement in the current window", nu)
+        self.assertIn("100.0% left", nu)
 
     def test_tillfalligt_fel_behaller_senaste_bra_siffra(self) -> None:
         bra = datetime(2026, 11, 29, 19, 18, tzinfo=timezone.utc)
@@ -1210,38 +1210,38 @@ class NollKvotTest(unittest.TestCase):
         week = "USAGE_PERIOD_TYPE_WEEKLY"
         rows = [
             _kvot(bra, "grok-bot", 53.1, reset, week),
-            Row(fel, "grok-bot", None, None, None, None, None, False, "tidsgräns"),
+            Row(fel, "grok-bot", None, None, None, None, None, False, "time limit"),
             _kvot(fel, "supergrok", 15.0, fel + timedelta(days=1, hours=11), week),
             _kvot(fel, "supergrok:GrokBuild", 14.0, fel + timedelta(days=1, hours=11), week),
         ]
         page = render(rows, now=now)
         kolumner = _stapel_kolumner(_stapel_svg(page))
         grok = kolumner["Grok Bot"]
-        self.assertIn(("bar-varde", "53,1 %"), grok["texter"])
-        self.assertNotIn(("bar-okant", "okänt"), grok["texter"])
-        self.assertIn(("bar-alder", "för 15 min"), grok["texter"])
+        self.assertIn(("bar-varde", "53.1%"), grok["texter"])
+        self.assertNotIn(("bar-unknown", "unknown"), grok["texter"])
+        self.assertIn(("bar-alder", "15 min ago"), grok["texter"])
         self.assertTrue(any(klass == "bar-nu" for klass, _x, _h in grok["staplar"]))
         nu = page.split("<section class='now'>", 1)[1].split("</section>", 1)[0]
-        self.assertIn("53,1 %", nu)
-        self.assertIn("tidsgräns", nu)
-        self.assertIn("Visar senaste giltiga siffra", nu)
-        self.assertIn("Dataålder 15 min", nu)
+        self.assertIn("53.1%", nu)
+        self.assertIn("time limit", nu)
+        self.assertIn("Showing the last valid figure", nu)
+        self.assertIn("Data age 15 min", nu)
         artikel = nu.split("Grok Bot", 1)[1].split("</article>", 1)[0]
-        self.assertNotIn(">okänt</p>", artikel)
+        self.assertNotIn(">unknown</p>", artikel)
 
-    def test_utgånget_fonster_ersätts_inte_av_gammal_siffra(self) -> None:
+    def test_expired_window_is_not_replaced_by_an_old_figure(self) -> None:
         bra = datetime(2026, 11, 28, 18, 54, tzinfo=timezone.utc)
         reset = datetime(2026, 11, 28, 23, 45, tzinfo=timezone.utc)
         fel = datetime(2026, 11, 29, 19, 33, tzinfo=timezone.utc)
         now = fel
         rows = [
             _kvot(bra, "codex:5h", 2.0, reset, "5h"),
-            Row(fel, "codex:5h", None, None, None, None, None, False, "tidsgräns"),
+            Row(fel, "codex:5h", None, None, None, None, None, False, "time limit"),
         ]
         page = render(rows, now=now)
         kolumner = _stapel_kolumner(_stapel_svg(page))
         texter = kolumner["Codex 5 h"]["texter"]
-        self.assertIn(("bar-okant", "okänt"), texter)
+        self.assertIn(("bar-unknown", "unknown"), texter)
         self.assertFalse(kolumner["Codex 5 h"]["staplar"])
         self.assertFalse(any(klass == "bar-alder" for klass, _text in texter))
 
@@ -1274,30 +1274,30 @@ class NollKvotTest(unittest.TestCase):
         page = render(rows, now=now)
         kolumner = _stapel_kolumner(_stapel_svg(page))
         self.assertIn("Build", kolumner)
-        self.assertIn("Chatt", kolumner)
+        self.assertIn("Chat", kolumner)
         self.assertIn("Imagine", kolumner)
         self.assertNotIn("Gammal", kolumner)
-        self.assertIn(("bar-ny", "ny kvot"), kolumner["Build"]["texter"])
-        self.assertIn(("bar-ny", "ny kvot"), kolumner["Chatt"]["texter"])
+        self.assertIn(("bar-ny", "new quota"), kolumner["Build"]["texter"])
+        self.assertIn(("bar-ny", "new quota"), kolumner["Chat"]["texter"])
         self.assertFalse(kolumner["Build"]["staplar"])
-        self.assertFalse(kolumner["Chatt"]["staplar"])
+        self.assertFalse(kolumner["Chat"]["staplar"])
         self.assertTrue(kolumner["Imagine"]["staplar"])
         self.assertNotIn("bar-grund", page)
-        xs = [kolumner[namn]["x"] for namn in ("SuperGrok", "Build", "Chatt", "Imagine")]
+        xs = [kolumner[namn]["x"] for namn in ("SuperGrok", "Build", "Chat", "Imagine")]
         self.assertEqual(xs, sorted(xs))
-        self.assertIn("Build 0,0 %", page)
-        self.assertIn("Chatt 0,0 %", page)
+        self.assertIn("Build 0.0%", page)
+        self.assertIn("Chat 0.0%", page)
         self.assertIn("<td>Build</td>", page)
-        self.assertIn("<td>Chatt</td>", page)
+        self.assertIn("<td>Chat</td>", page)
         nu = page.split("<section class='now'>", 1)[1].split("</section>", 1)[0]
         artiklar = re.findall(r"<article class='meter[^']*'>(.*?)</article>", nu)
         build = next(artikel for artikel in artiklar if ">Build</h3>" in artikel)
-        chatt = next(artikel for artikel in artiklar if ">Chatt</h3>" in artikel)
+        chatt = next(artikel for artikel in artiklar if ">Chat</h3>" in artikel)
         imagine = next(artikel for artikel in artiklar if ">Imagine</h3>" in artikel)
-        self.assertIn("ny kvot", build)
+        self.assertIn("new quota", build)
         self.assertNotIn("grundlinje", build)
-        self.assertIn("ny kvot", chatt)
-        self.assertNotIn("ny kvot", imagine)
+        self.assertIn("new quota", chatt)
+        self.assertNotIn("new quota", imagine)
         self.assertNotIn("Gammal", nu)
 
     def test_manga_delkvoter_far_egen_kolumn_utan_krock(self) -> None:
@@ -1326,7 +1326,7 @@ class NollKvotTest(unittest.TestCase):
         )
         namn.sort(key=lambda item: float(item[0]))
         self.assertEqual(namn[0][2], "SuperGrok")
-        self.assertEqual([item[2] for item in namn[-3:]], ["Grok Bot", "Codex vecka", "Codex 5 h"])
+        self.assertEqual([item[2] for item in namn[-3:]], ["Grok Bot", "Codex week", "Codex 5 h"])
         font = float(namn[0][1])
         for fore, efter in zip(namn, namn[1:]):
             avstand = float(efter[0]) - float(fore[0])
@@ -1339,8 +1339,8 @@ class NollKvotTest(unittest.TestCase):
         for namn_noll in (noll, okand):
             self.assertIn(namn_noll, kolumner)
             self.assertFalse(kolumner[namn_noll]["staplar"], namn_noll)
-            self.assertIn(("bar-ny", "ny kvot"), kolumner[namn_noll]["texter"])
-            self.assertIn(("bar-varde", "0,0 %"), kolumner[namn_noll]["texter"])
+            self.assertIn(("bar-ny", "new quota"), kolumner[namn_noll]["texter"])
+            self.assertIn(("bar-varde", "0.0%"), kolumner[namn_noll]["texter"])
         self.assertLess(kolumner["SuperGrok"]["x"], kolumner[noll]["x"])
         self.assertLess(kolumner[okand]["x"], kolumner["Grok Bot"]["x"])
 
@@ -1352,8 +1352,8 @@ if __name__ == "__main__":
 class KandaDelkvoterEfterResetTest(unittest.TestCase):
     def test_kand_delkvot_saknas_visas_som_ny_kvot(self):
         from datetime import datetime, timedelta, timezone
-        from ai_matare.db import Row
-        from ai_matare import report
+        from ai_meter.db import Row
+        from ai_meter import report
         now = datetime(2026, 11, 17, 14, 0, tzinfo=timezone.utc)
         reset = now + timedelta(days=6)
         def r(t, kalla, pct):
@@ -1364,4 +1364,4 @@ class KandaDelkvoterEfterResetTest(unittest.TestCase):
         html = report._stapel(rows, now)
         self.assertIn(report.source_label("supergrok:imagine"), html)
         self.assertIn(report.source_label("supergrok:build"), html)
-        self.assertGreaterEqual(html.count("ny kvot"), 3)
+        self.assertGreaterEqual(html.count("new quota"), 3)

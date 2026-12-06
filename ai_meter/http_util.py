@@ -1,4 +1,4 @@
-"""Litet HTTP-anrop utan omdirigering, så en token inte följer med till en annan värd."""
+"""Small HTTP call with no redirects, so a token is not followed to another host."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from ai_matare.redact import redact
+from ai_meter.redact import redact
 
 
 class HttpError(Exception):
@@ -18,7 +18,7 @@ class HttpError(Exception):
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
-        raise HttpError(f"oväntad omdirigering ({code}), avbruten", status=code)
+        raise HttpError(f"unexpected redirect ({code}), aborted", status=code)
 
 
 def request_json(
@@ -56,12 +56,12 @@ def request_json(
             status=exc.code,
         ) from None
     except urllib.error.URLError as exc:
-        raise HttpError(f"nätverk: {redact(str(exc.reason))}") from None
+        raise HttpError(f"network: {redact(str(exc.reason))}") from None
     except TimeoutError:
-        raise HttpError("tidsgräns") from None
+        raise HttpError("time limit") from None
 
     if status in (401, 403):
-        raise HttpError("saknar behörighet", status=status)
+        raise HttpError("not authorized", status=status)
     if not 200 <= status < 300:
         raise HttpError(f"HTTP {status}", status=status)
     try:

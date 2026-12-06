@@ -1,4 +1,4 @@
-"""Grok Bot-inloggning. Samma nyckelring och sand-secrets som grok-usage BotAuthStore."""
+"""Grok Bot login. The same keychain and sand-secrets as grok-usage BotAuthStore."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from ai_matare.http_util import HttpError, request_json
-from ai_matare.redact import redact
+from ai_meter.http_util import HttpError, request_json
+from ai_meter.redact import redact
 
 OWN_SERVICE = "com.kdolphin.grok-usage.bot"
 ACCESS_ACCOUNT = "cursor-access-token"
@@ -20,8 +20,8 @@ BOT_SERVICE = "Grok Bot Safe Storage"
 BOT_ACCOUNT = "Grok Bot Key"
 REFRESH_URL = "https://api2.cursor.sh/auth/exchange_user_api_key"
 REFRESH_SKEW = timedelta(minutes=5)
-# Nyckelringen kan vänta på en behörighetsruta som ingen ser (launchd, ssh).
-# Utan gräns hänger hela mätomgången då.
+# The keychain can wait on a permission prompt nobody sees (launchd, ssh).
+# Without a limit the whole collection pass would hang.
 SUBPROCESS_TIMEOUT = 10
 
 
@@ -51,12 +51,12 @@ def _security_read(service: str, account: str) -> str:
             timeout=SUBPROCESS_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        raise BotAuthError("nyckelringen svarade inte (tidsgräns, väntar den på en behörighetsruta?)") from None
+        raise BotAuthError("the keychain did not respond (time limit; is it waiting for a permission prompt?)") from None
     except OSError as exc:
-        raise BotAuthError("nyckelringen går inte att läsa på den här datorn") from exc
+        raise BotAuthError("the keychain cannot be read on this computer") from exc
     if proc.returncode != 0:
         raise BotAuthError("ingen Bot-token i nyckelringen")
-    # -w skriver bara lösenordet. stderr kan innehålla feltext, aldrig token vid success.
+    # -w prints only the password. stderr may contain an error, never the token on success.
     text = proc.stdout.decode("utf-8", errors="replace").strip()
     if not text:
         raise BotAuthError("tom Bot-token i nyckelringen")
@@ -83,11 +83,11 @@ def _security_write(account: str, value: str) -> None:
             timeout=SUBPROCESS_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        raise BotAuthError("nyckelringen svarade inte vid sparning (tidsgräns)") from None
+        raise BotAuthError("the keychain did not respond while saving (time limit)") from None
     except OSError as exc:
-        raise BotAuthError("kunde inte spara förnyad Bot-token") from exc
+        raise BotAuthError("could not save the refreshed Bot token") from exc
     if proc.returncode != 0:
-        raise BotAuthError("kunde inte spara förnyad Bot-token")
+        raise BotAuthError("could not save the refreshed Bot token")
 
 
 def jwt_expiry(token: str) -> datetime | None:
@@ -115,13 +115,13 @@ def needs_refresh(token: str) -> bool:
 
 
 def decrypt_safe_storage(encrypted_b64: str, password: str) -> str:
-    """Electron safeStorage på macOS: v10 + AES-128-CBC, samma som grok-usage."""
+    """Electron safeStorage on macOS: v10 + AES-128-CBC, the same as grok-usage."""
     try:
         raw = base64.b64decode(encrypted_b64)
     except ValueError as exc:
-        raise BotAuthError("Bot-hemligheten är inte base64") from exc
+        raise BotAuthError("the Bot secret is not base64") from exc
     if len(raw) <= 3 or raw[:3] != b"v10":
-        raise BotAuthError("okänd kryptering i sand-secrets")
+        raise BotAuthError("unknown encryption in sand-secrets")
     ciphertext = raw[3:]
     if not ciphertext or len(ciphertext) % 16 != 0:
         raise BotAuthError("trasig Bot-hemlighet")
@@ -145,9 +145,9 @@ def decrypt_safe_storage(encrypted_b64: str, password: str) -> str:
             timeout=SUBPROCESS_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        raise BotAuthError("openssl svarade inte (tidsgräns)") from None
+        raise BotAuthError("openssl did not respond (time limit)") from None
     except OSError as exc:
-        raise BotAuthError("openssl saknas, kan inte läsa Grok Bot") from exc
+        raise BotAuthError("openssl is missing; cannot read Grok Bot") from exc
     if proc.returncode != 0 or not proc.stdout:
         raise BotAuthError("kunde inte dekryptera Grok Bot-token")
     try:
@@ -155,18 +155,18 @@ def decrypt_safe_storage(encrypted_b64: str, password: str) -> str:
     except UnicodeError as exc:
         raise BotAuthError("dekrypterad Bot-token var inte text") from exc
     if "." not in token:
-        raise BotAuthError("dekrypterad Bot-token såg fel ut")
+        raise BotAuthError("the decrypted Bot token looked wrong")
     return token
 
 
 def load_from_grok_bot_app(path: Path | None = None, *, keychain_read=_security_read) -> str:
     url = path or secrets_file()
     if not url.is_file():
-        raise BotAuthError("Grok Bot är inte inloggad lokalt")
+        raise BotAuthError("Grok Bot is not signed in locally")
     try:
         root = json.loads(url.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise BotAuthError("sand-secrets.json går inte att läsa") from exc
+        raise BotAuthError("sand-secrets.json cannot be read") from exc
     accounts_raw = root.get("cursor-accounts") if isinstance(root, dict) else None
     if not isinstance(accounts_raw, str):
         raise BotAuthError("ingen aktiv Bot-inloggning")
@@ -192,10 +192,10 @@ def load_from_grok_bot_app(path: Path | None = None, *, keychain_read=_security_
 
 def _extract_tokens(payload: object) -> tuple[str, str | None]:
     if not isinstance(payload, dict):
-        raise BotAuthError("oväntat svar vid Bot-förnyelse")
+        raise BotAuthError("unexpected response while refreshing the Bot token")
     access = payload.get("accessToken") or payload.get("access_token") or payload.get("token") or ""
     if not isinstance(access, str) or not access.strip():
-        raise BotAuthError("Bot-förnyelse gav ingen token")
+        raise BotAuthError("Bot refresh returned no token")
     refresh = payload.get("refreshToken") or payload.get("refresh_token")
     refresh_s = refresh.strip() if isinstance(refresh, str) and refresh.strip() else None
     return access.strip(), refresh_s
@@ -220,7 +220,7 @@ def refresh_own(keychain_read=_security_read, keychain_write=_security_write) ->
             timeout=12,
         )
     except HttpError as exc:
-        raise BotAuthError(f"kunde inte förnya Bot-token ({redact(str(exc))})") from None
+        raise BotAuthError(f"could not refresh the Bot token ({redact(str(exc))})") from None
     access, refresh = _extract_tokens(payload)
     keychain_write(ACCESS_ACCOUNT, access)
     if refresh:
@@ -253,7 +253,7 @@ def load_valid_access_token(
         local = ""
     if local:
         return local
-    raise BotAuthError("Grok Bot är inte inloggad (grok-usage eller Grok Bot)")
+    raise BotAuthError("Grok Bot is not signed in (grok-usage or Grok Bot)")
 
 
 def keychain_available() -> bool:

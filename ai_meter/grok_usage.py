@@ -1,4 +1,4 @@
-"""SuperGrok-kvot. Samma anrop som UsageFetcher i kDolphin/grok-usage."""
+"""SuperGrok quota. The same call as UsageFetcher in kDolphin/grok-usage."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from ai_matare.http_util import HttpError, request_json
-from ai_matare.redact import redact
+from ai_meter.http_util import HttpError, request_json
+from ai_meter.redact import redact
 
-# Hårdkodad i grok-usage UsageFetcher.swift vid commit 4230e46.
+# Hard-coded in grok-usage UsageFetcher.swift at commit 4230e46.
 CLIENT_VERSION = "0.2.111"
 BILLING_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
 USER_URL = "https://cli-chat-proxy.grok.com/v1/user?include=subscription"
@@ -85,7 +85,7 @@ def _parse_date(value: Any) -> datetime | None:
 
 
 def _parse_products(raw_products: Any) -> list[ProductUsage]:
-    """Alla delposter API:t skickar, oavsett namn. Saknad procent betyder 0."""
+    """Every line item the API sends, whatever the name. A missing percent means 0."""
     products: list[ProductUsage] = []
     if not isinstance(raw_products, list):
         return products
@@ -102,7 +102,7 @@ def _parse_products(raw_products: Any) -> list[ProductUsage]:
 
 def parse_billing(payload: Any) -> UsageSnapshot:
     if not isinstance(payload, dict):
-        raise GrokUsageError("oväntat kvotsvar")
+        raise GrokUsageError("unexpected quota response")
     config = payload.get("config")
     if not isinstance(config, dict):
         raise GrokUsageError("kvotsvaret saknar config")
@@ -123,7 +123,7 @@ def parse_billing(payload: Any) -> UsageSnapshot:
 
     products = _parse_products(config.get("productUsage"))
 
-    # Totalen tas direkt från API:t. Saknas den används summan av alla delposter.
+    # The total comes straight from the API. If it is missing, the sum of every line item is used.
     percent = _number(config.get("creditUsagePercent"))
     if percent is None and products:
         percent = min(100.0, sum(item.usage_percent for item in products))
@@ -139,7 +139,7 @@ def parse_billing(payload: Any) -> UsageSnapshot:
             if monthly and used is not None and monthly > 0:
                 percent = min(100.0, used / monthly * 100.0)
             else:
-                raise GrokUsageError("kvotsvaret saknar användningsprocent")
+                raise GrokUsageError("the quota response has no usage percent")
 
     return UsageSnapshot(
         used_percent=percent,
@@ -158,7 +158,7 @@ def fetch_usage(token: str) -> UsageSnapshot:
 
 
 def fetch_plan_tier(token: str) -> str | None:
-    """Valfri berikning. Fel ignoreras, precis som i grok-usage."""
+    """Optional enrichment. Errors are ignored, as in grok-usage."""
     try:
         payload = request_json(USER_URL, headers=_headers(token), timeout=12)
     except HttpError:

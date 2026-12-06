@@ -1,34 +1,42 @@
-# AI-mätaren – startinstruktion för Grok Build
+# AI meter — start instructions for Grok Build
 
-Läs detta först, varje session.
+Read this first, every session.
 
-## Var du får jobba
-- Jobba **bara** i det här git-repot (den utcheckade klonen).
-- Läs, lista eller rör **aldrig** privata datamappar utanför det här repot.
+This project was built with Grok Build.
 
-## Säkerhetsregler (gäller alltid)
-- Läs aldrig `~/.codex/auth.json` eller `~/.grok/auth.json`.
-- Anropa aldrig `wham/usage`.
-- Codex-loggar är privata: extrahera bara siffror, skriv aldrig ut innehåll.
-- SQLite bara skrivskyddat (`mode=ro`).
-- Ändra inte en redan installerad dashboard eller visningssida utanför det här repot.
-- Rör inte den installerade launchd-tjänsten; installation gör underhållaren själv med `scripts/installera.sh`.
+## Where you may work
+- Work **only** in this git repo (the checked-out clone).
+- Never read, list, or touch private data folders outside this repo.
 
-## Data och tester
-- Använd bara påhittad testdata (demoläge och fixtures i `tests/`). Checka aldrig in `data/`, loggar, databaser eller `rapport.html`.
-- Kör `python3 -m unittest discover -s tests` (eller `python3 tests/test_matare.py`) innan du säger att du är klar.
+## Safety rules (always)
+- Never read `~/.codex/auth.json` or `~/.grok/auth.json`.
+- Never call `wham/usage`.
+- Codex logs are private: extract numbers only, never print contents.
+- SQLite read-only only (`mode=ro`) if you open a real database.
+- Do not change an already installed dashboard or display page outside this repo.
+- Do not touch the installed launchd job. The maintainer installs it with `scripts/install.sh` (the older name `scripts/installera.sh` still works).
 
-## Leverans
-- Lämna ändringarna som en commit på en egen gren (t.ex. `grok/<kort-namn>`), aldrig direkt på `main`. Underhållaren granskar och slår ihop.
-- Ingen `git push` – underhållaren pushar till GitHub (henkemail/ai-matare) efter granskning.
-- Önskelistan hålls utanför det här repot.
-- Bygg generellt: inga specialfall.
+## Data and tests
+- Use only made-up test data (demo mode and fixtures in `tests/`). Never commit `data/`, logs, databases, or generated HTML reports.
+- Run `python3 -m unittest discover -s tests` (or `python3 tests/test_meter.py`) before you say you are done.
 
-## Innan underhållaren installerar
-- Ta alltid en backup först: kopiera klonen till en backupkatalog utanför repot, till exempel `tar czf /sökväg/till/backups/ai-matare-src-$(date +%Y%m%d-%H%M%S).tar.gz -C /sökväg/till/föräldrakatalog ai-matare`.
+## Delivery
+- Leave the changes as a commit on your own branch (for example `grok/<short-name>`), never directly on `main`. The maintainer reviews and merges.
+- No `git push`. The maintainer pushes to GitHub (henkemail/ai-matare) after review.
+- The wish list stays outside this repo.
+- Build generally: no special cases.
 
-## Startkommando
+## Before the maintainer installs
+- Always take a backup first: copy the clone to a backup directory outside the repo, for example `tar czf /path/to/backups/ai-matare-src-$(date +%Y%m%d-%H%M%S).tar.gz -C /path/to/parent ai-matare`.
+
+## Start command
 ```
-cd <den utcheckade klonen> && grok --sandbox workspace --deny "Bash(git push*)" "Läs GROK_BUILD.md och följ den. Uppgift: <beskriv uppgiften>"
+cd <the checked-out clone> && grok --sandbox workspace --deny "Bash(git push*)" "Read GROK_BUILD.md and follow it. Task: <describe the task>"
 ```
-(Utan `--always-approve`, så du godkänner varje steg.)
+(Without `--always-approve`, so you approve each step.)
+
+## Names
+- Package: `ai_meter`. Entry point: `meter.py`. `matare.py` is a shim so the installed job can keep running `python3 matare.py samla`.
+- Commands: `collect` (alias `samla`), `report` (`rapport`), `latest` (`senaste`), `codex-manual` (`codex-manuell`), `demo`.
+- Data directory: `AI_METER_HOME`, else `AI_MATARE_HOME`, else an existing `~/Library/Application Support/ai-matare`, else `~/Library/Application Support/ai-meter`.
+- Launchd label stays `se.idealis.ai-matare`. Logs stay in `~/Library/Logs/ai-matare`.

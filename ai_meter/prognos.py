@@ -1,21 +1,20 @@
-"""Veckoprognos. Inga nätverk.
+"""Weekly forecast. No network.
 
-Perioden börjar vid reset_tid minus sju dygn, med 0 % använt. Huvudprognosen
-är snittakten: senaste procent delat med tiden sedan periodstart, dragen till
-resetdatumet.
+The period starts at reset_tid minus seven days, with 0% used. The main forecast
+is the average rate: the latest percent divided by the time since the period start,
+drawn out to the reset date.
 
-Codex kommer bara från sessionsloggar. Saknas en nyare Codex-mätning antas
-användningen oförändrad, och förfluten tid räknas från periodstart till nu.
-Samma regel gäller Codex 5 h, med det fönstrets längd.
+Codex comes only from session logs. If there is no newer Codex measurement, usage
+is assumed unchanged, and elapsed time runs from the period start until now.
+The same rule applies to Codex 5 h, using that window's length.
 
-Har fönstret redan återställts sedan senaste mätningen finns ingen mätning i
-det aktuella fönstret. Då görs ingen prognos (utgangen=True) i stället för att
-gamla siffror dras vidare.
+If the window has already reset since the latest measurement, there is no measurement
+in the current window. No forecast is made (utgangen=True) instead of extending old figures.
 
-Minsta kvadrat genom hela fönstret används inte som huvudprognos. Täta
-mätningar på en platå väger då tyngre än förbrukningen och lutningen blir för
-flack. Den räkningen görs bara på de senaste 48 timmarna och nämns när den
-avviker mer än 20 % från huvudprognosen.
+Least squares across the whole window is not the main forecast. Dense measurements
+on a plateau would outweigh the usage and the slope would be too flat. That fit is
+done only on the last 48 hours and is mentioned when it differs by more than 20%
+from the main forecast.
 """
 
 from __future__ import annotations
@@ -23,9 +22,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from ai_matare.aggregate import RESET_DROP
-from ai_matare.db import Row
-from ai_matare.labels import source_sort_key
+from ai_meter.aggregate import RESET_DROP
+from ai_meter.db import Row
+from ai_meter.labels import source_sort_key
 
 VECKA = timedelta(days=7)
 FEM_TIMMAR = timedelta(hours=5)
@@ -51,7 +50,7 @@ class Prognos:
 
 
 def skiljer_sig(a: float, b: float) -> bool:
-    """Sant när två prognoser avviker mer än 20 % från den större."""
+    """True when two forecasts differ by more than 20% of the larger one."""
     bas = max(abs(a), abs(b))
     if bas <= 1e-9:
         return False
@@ -59,12 +58,12 @@ def skiljer_sig(a: float, b: float) -> bool:
 
 
 def prognoser(rows: list[Row], now: datetime | None = None) -> list[Prognos]:
-    """En prognos per kvot som har veckofönster. Övriga källor hoppas över."""
+    """One forecast per quota that has a week window. Other sources are skipped."""
     return _samla(rows, now, kind="vecka")
 
 
 def femtimmarsprognoser(rows: list[Row], now: datetime | None = None) -> list[Prognos]:
-    """Codex 5 h med samma snittakt. Tom lista om fönstret saknas."""
+    """Codex 5 h with the same average rate. Empty list if the window is missing."""
     return _samla(rows, now, kind="5h")
 
 
@@ -140,7 +139,7 @@ def _en_prognos(
 
 
 def _ankare(source: str, latest_t: datetime, now: datetime | None) -> datetime:
-    """Codex utan nyare mätning står stilla. Tiden går ändå vidare till nu."""
+    """Codex with no newer measurement stays put. Time still moves forward to now."""
     if now is None or not source.startswith("codex:"):
         return latest_t
     clock = _aware(now)

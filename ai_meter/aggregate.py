@@ -1,11 +1,11 @@
-"""Förbrukning mellan mätpunkter. En återställning (procenten faller) nollställer intervallet."""
+"""Usage between measurements. A reset (the percent drops) starts a new interval."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
 
-from ai_matare.db import Row
+from ai_meter.db import Row
 
 RESET_DROP = 1.0
 
@@ -67,14 +67,14 @@ def buckets(rows: list[Row], kind: str) -> list[Bucket]:
     labels: dict[str, str] = {}
     for step in steps_for(rows):
         local = _local(step.tid)
-        if kind == "dag":
+        if kind == "day":
             key = local.strftime("%Y-%m-%d")
             label = local.strftime("%Y-%m-%d")
-        elif kind == "vecka":
+        elif kind == "week":
             iso = local.isocalendar()
-            key = f"{iso.year}-V{iso.week:02d}"
-            label = f"{iso.year} vecka {iso.week}"
-        elif kind == "manad":
+            key = f"{iso.year}-W{iso.week:02d}"
+            label = f"{iso.year} week {iso.week}"
+        elif kind == "month":
             key = local.strftime("%Y-%m")
             label = local.strftime("%Y-%m")
         else:

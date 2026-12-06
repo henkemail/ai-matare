@@ -1,4 +1,4 @@
-"""Bygger en fristående HTML-fil. Inga externa resurser, inget skickas iväg."""
+"""Builds a standalone HTML file. No external resources and nothing is sent out."""
 
 from __future__ import annotations
 
@@ -8,10 +8,10 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
-from ai_matare.aggregate import buckets
-from ai_matare.db import Row
-from ai_matare.prognos import Prognos, femtimmarsprognoser, prognoser, skiljer_sig
-from ai_matare.labels import (
+from ai_meter.aggregate import buckets
+from ai_meter.db import Row
+from ai_meter.prognos import Prognos, femtimmarsprognoser, prognoser, skiljer_sig
+from ai_meter.labels import (
     COLORS,
     DARK_COLORS,
     UNKNOWN_DARK,
@@ -29,7 +29,7 @@ PAD_R = 16
 PAD_T = 16
 PAD_B = 32
 
-# Båda paletterna ska gå att läsa: brödtext minst 4,5:1, linjer minst 3:1.
+# Both palettes must be readable: body text at least 4.5:1, lines at least 3:1.
 LIGHT_THEME = {
     "paper": "#f3efe4",
     "card": "#fbf8f1",
@@ -76,7 +76,7 @@ DARK_THEME = {
 }
 
 
-# Enkel mätare: båge, visare och nav. Egen bakgrund så den syns i bokmärkesfältet.
+# Simple meter: arc, needle, and hub. Its own background so it shows in the bookmark bar.
 _FAVICON_SVG = (
     "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'>"
     "<rect width='16' height='16' rx='3' fill='#115e59'/>"
@@ -90,7 +90,7 @@ _FAVICON_SVG = (
 
 
 def favicon_href() -> str:
-    """Data-URI utan råa http-adresser. # kodas så att fragmentet inte äter ikonen."""
+    """Data URI with no raw http addresses. # is encoded so a fragment does not eat the icon."""
     return "data:image/svg+xml," + quote(_FAVICON_SVG, safe="")
 
 
@@ -115,7 +115,7 @@ def _series_css() -> str:
     def rules(colors: dict[str, str], unknown: str) -> str:
         lines = []
         items = [(series_class(source), color) for source, color in colors.items()]
-        items.append(("s-okand", unknown))
+        items.append(("s-unknown", unknown))
         for slug, color in items:
             lines.append(
                 f"  .{slug} {{ stroke: {color}; }} "
@@ -139,11 +139,11 @@ def _esc(value: object) -> str:
 def _fmt_pct(value: float | None) -> str:
     if value is None:
         return "—"
-    return f"{value:.1f}".replace(".", ",") + " %"
+    return f"{value:.1f}%"
 
 
 def _fmt_delta(value: float) -> str:
-    return f"{value:.1f}".replace(".", ",")
+    return f"{value:.1f}"
 
 
 def format_alder(seconds: float) -> str:
@@ -173,7 +173,7 @@ def _fmt_reset(seconds: int | None) -> str:
     if seconds is None:
         return "—"
     if seconds <= 0:
-        return "nu"
+        return "now"
     mins, _ = divmod(int(seconds), 60)
     hours, mins = divmod(mins, 60)
     days, hours = divmod(hours, 24)
@@ -185,10 +185,10 @@ def _fmt_reset(seconds: int | None) -> str:
 
 
 def format_tid_kvar(sekunder: float | None) -> str:
-    """Kort tid kvar till återställning: '1d 4h', '5h 20m' eller '38m'.
+    """Short time left until reset: '1d 4h', '5h 20m', or '38m'.
 
-    Minst ett dygn visas som dagar och timmar, annars timmar och minuter,
-    annars minuter. Saknas tiden, eller är den 0 eller redan passerad, blir det '–'.
+    At least one day is shown as days and hours, otherwise hours and minutes,
+    otherwise minutes. Missing, zero, or already past time becomes '–'.
     """
     if sekunder is None or sekunder <= 0:
         return "–"
@@ -213,14 +213,14 @@ def _sekunder_kvar(row: Row, now: datetime) -> int | None:
 
 
 CODEX_NOT = (
-    "Endast Codex CLI, kan underskatta: siffran uppdateras bara när Codex CLI körs, "
-    "så Hermes användning av samma ChatGPT-kvot däremellan syns inte."
+    "Codex CLI only, may underestimate: the figure updates only when Codex CLI runs, "
+    "so Hermes use of the same ChatGPT quota in between is not shown."
 )
-UTGANGEN_NOT = "Ingen mätning i aktuellt fönster"
+EXPIRED_NOTE = "No measurement in the current window"
 
 
 def _utgangen(row: Row, now: datetime) -> bool:
-    """Sant när kvotfönstret har återställts efter mätningen. Siffran gäller då inte längre."""
+    """True when the quota window has reset after the measurement. The figure no longer applies."""
     kvar = _sekunder_kvar(row, now)
     if row.aterstallning_tid is None and row.sekunder_till_aterstallning is not None:
         kvar = int(
@@ -230,26 +230,26 @@ def _utgangen(row: Row, now: datetime) -> bool:
 
 
 def _ar_okand(row: Row, now: datetime) -> bool:
-    """Kunde inte läsa, eller fönstret har återställts efter mätningen."""
+    """Could not be read, or the window has reset after the measurement."""
     if not row.ok or row.procent_anvant is None:
         return True
     return _utgangen(row, now)
 
 
 def _ar_ny_kvot(row: Row, now: datetime) -> bool:
-    """Giltig mätning som visas som 0,0 %, till exempel direkt efter en återställning."""
+    """A valid measurement shown as 0.0%, for example right after a reset."""
     if _ar_okand(row, now):
         return False
-    return _fmt_pct(float(row.procent_anvant)) == "0,0 %"
+    return _fmt_pct(float(row.procent_anvant)) == "0.0%"
 
 
 def _tillfalligt_fel(row: Row) -> bool:
-    """Mätningen gick inte att läsa. Skiljs från utgånget fönster, som har en siffra."""
+    """The measurement could not be read. Distinct from an expired window, which has a figure."""
     return not row.ok or row.procent_anvant is None
 
 
 def _senaste_bra_i_fonster(rows: list[Row], kalla: str, now: datetime) -> Row | None:
-    """Senaste lyckade mätningen för källan vars kvotfönster fortfarande gäller."""
+    """Latest successful measurement for the source whose quota window still applies."""
     best: Row | None = None
     for row in rows:
         if row.kalla != kalla or _tillfalligt_fel(row) or _utgangen(row, now):
@@ -260,7 +260,7 @@ def _senaste_bra_i_fonster(rows: list[Row], kalla: str, now: datetime) -> Row | 
 
 
 def _rena_aldre_delposter(latest: dict[str, Row]) -> dict[str, Row]:
-    """Delposter som inte kom med i senaste SuperGrok-svaret tas bort."""
+    """Drop SuperGrok line items that were missing from the latest response."""
     total = latest.get("supergrok")
     if total is None:
         return latest
@@ -283,17 +283,17 @@ def _senaste_rad_per_kalla(rows: list[Row], *, bara_ok: bool) -> dict[str, Row]:
 
 
 def _senaste_per_kalla(rows: list[Row], *, bara_ok: bool) -> dict[str, Row]:
-    """Senaste raden per källa. Delposter som inte kom med i senaste SuperGrok-svaret tas bort.
+    """Latest row per source. Line items missing from the latest SuperGrok response are dropped.
 
-    En delpost med mätt 0 % som finns i det senaste svaret behålls.
+    A line item measured at 0% that is in the latest response is kept.
     """
     return _rena_aldre_delposter(_senaste_rad_per_kalla(rows, bara_ok=bara_ok))
 
 
 def _visa_per_kalla(rows: list[Row], now: datetime) -> tuple[dict[str, Row], dict[str, Row]]:
-    """Senaste raden per källa, där ett tillfälligt fel får falla tillbaka på senaste giltiga siffra.
+    """Latest row per source, where a temporary failure falls back to the last valid figure.
 
-    Utgånget fönster ersätts inte. Andra dicten mappar källa till felraden som hoppades över.
+    An expired window is not replaced. The second dict maps a source to the error row that was skipped.
     """
     rak = _senaste_rad_per_kalla(rows, bara_ok=False)
     latest: dict[str, Row] = {}
@@ -310,7 +310,7 @@ def _visa_per_kalla(rows: list[Row], now: datetime) -> tuple[dict[str, Row], dic
 
 
 def _delar_text(latest: dict[str, Row]) -> str:
-    """Alla SuperGrok-delposter som API:t gav, och deras summa."""
+    """Every SuperGrok line item from the API, and their sum."""
     parts = [
         latest[source]
         for source in sorted(latest, key=source_sort_key)
@@ -320,7 +320,7 @@ def _delar_text(latest: dict[str, Row]) -> str:
         return ""
     terms = " + ".join(f"{source_label(row.kalla)} {_fmt_pct(row.procent_anvant)}" for row in parts)
     summa = sum(float(row.procent_anvant or 0) for row in parts)
-    return f"Delar: {terms} = {_fmt_pct(summa)}"
+    return f"Parts: {terms} = {_fmt_pct(summa)}"
 
 
 def _har_codex(rows: list[Row]) -> bool:
@@ -330,8 +330,8 @@ def _har_codex(rows: list[Row]) -> bool:
 _CODEX_TOM = (
     "<article class='meter'>"
     "<header><h3>Codex</h3></header>"
-    "<p class='big'>Ingen data än</p>"
-    "<p class='meta'>Codex: ingen data än</p>"
+    "<p class='big'>No data yet</p>"
+    "<p class='meta'>Codex: no data yet</p>"
     "</article>"
 )
 
@@ -340,7 +340,7 @@ def _chart(rows: list[Row], *, mode: str, now: datetime) -> str:
     if mode == "timme":
         start = now - timedelta(hours=48)
         chosen = [row for row in rows if row.ok and row.procent_anvant is not None and row.tid >= start]
-        title = "Senaste 48 timmarna"
+        title = "Last 48 hours"
         tick_hours = 6
     else:
         start = now - timedelta(days=62)
@@ -350,13 +350,13 @@ def _chart(rows: list[Row], *, mode: str, now: datetime) -> str:
             key = (_local(row.tid).strftime("%Y-%m-%d"), row.kalla)
             collapsed[key] = row
         chosen = list(collapsed.values())
-        title = "Senaste två månaderna, sista mätningen varje dag"
+        title = "Last two months, last measurement each day"
         tick_hours = 24 * 7
 
     if len(chosen) < 1:
         return (
             f"<section class='card'><h2>{_esc(title)}</h2>"
-            "<p class='empty'>Inga mätpunkter i det här fönstret ännu.</p></section>"
+            "<p class='empty'>No measurements in this window yet.</p></section>"
         )
 
     sources = []
@@ -414,7 +414,7 @@ def _chart(rows: list[Row], *, mode: str, now: datetime) -> str:
         for x, y, row in pts:
             tip = (
                 f"{source_label(source)} {_local(row.tid).strftime('%Y-%m-%d %H:%M')} "
-                f"{_fmt_pct(row.procent_anvant)} använt"
+                f"{_fmt_pct(row.procent_anvant)} used"
             )
             parts.append(
                 f"<circle class='{slug} dot' cx='{x:.1f}' cy='{y:.1f}' r='3.2'><title>{_esc(tip)}</title></circle>"
@@ -433,7 +433,7 @@ def _table(rows: list[Row], kind: str, heading: str) -> str:
     found = buckets(rows, kind)
     body = []
     if not found:
-        body.append("<tr><td colspan='6' class='empty'>Inga mätningar ännu.</td></tr>")
+        body.append("<tr><td colspan='6' class='empty'>No measurements yet.</td></tr>")
     for bucket in found:
         body.append(
             "<tr>"
@@ -448,14 +448,14 @@ def _table(rows: list[Row], kind: str, heading: str) -> str:
     return (
         f"<section class='card'><h2>{_esc(heading)}</h2>"
         "<table><thead><tr>"
-        "<th>Period</th><th>Källa</th><th>Förbrukning</th>"
-        "<th>Första %</th><th>Sista %</th><th>Återställningar</th>"
+        "<th>Period</th><th>Source</th><th>Usage</th>"
+        "<th>First %</th><th>Last %</th><th>Resets</th>"
         "</tr></thead><tbody>"
         + "".join(body)
         + "</tbody></table>"
-        "<p class='note'>Förbrukning är procentenheter mellan mätningar. "
-        "Olika källor är olika potter och ska inte läggas ihop. "
-        "Grok Bot visas totalt, eftersom användningsrapporten inte delar upp per bot.</p>"
+        "<p class='note'>Usage is percentage points between measurements. "
+        "Different sources are different pools and should not be added together. "
+        "Grok Bot is shown as a total, because the usage report is not split per bot.</p>"
         "</section>"
     )
 
@@ -464,9 +464,9 @@ def _latest(rows: list[Row], now: datetime) -> str:
     latest, hoppade = _visa_per_kalla(rows, now)
     if not latest:
         return (
-            "<section class='card'><h2>Just nu</h2>"
-            "<p class='empty'>Inga mätningar ännu.</p>"
-            "<p class='meta'>Codex: ingen data än</p></section>"
+            "<section class='card'><h2>Right now</h2>"
+            "<p class='empty'>No measurements yet.</p>"
+            "<p class='meta'>Codex: no data yet</p></section>"
         )
     cards = []
     for source in sorted(latest, key=source_sort_key):
@@ -486,28 +486,28 @@ def _latest(rows: list[Row], now: datetime) -> str:
             if text:
                 delar = f"<p class='meta delar'>{_esc(text)}</p>"
         if source.startswith("codex:"):
-            age = f"<p class='meta'>Dataålder {_esc(format_alder(alder_sekunder(row.tid, now)))}</p>"
-            mattad = f" senast mätt kl. {_local(row.tid).strftime('%H:%M')}"
+            age = f"<p class='meta'>Data age {_esc(format_alder(alder_sekunder(row.tid, now)))}</p>"
+            mattad = f" last measured at {_local(row.tid).strftime('%H:%M')}"
         elif source in hoppade:
-            age = f"<p class='meta'>Dataålder {_esc(format_alder(alder_sekunder(row.tid, now)))}</p>"
+            age = f"<p class='meta'>Data age {_esc(format_alder(alder_sekunder(row.tid, now)))}</p>"
         fel_html = ""
         if source in hoppade:
-            fel = hoppade[source].fel or "senaste mätningen misslyckades"
+            fel = hoppade[source].fel or "the latest measurement failed"
             fel_html = (
-                f"<p class='meta'>Senaste försöket misslyckades ({_esc(fel)}). "
-                "Visar senaste giltiga siffra.</p>"
+                f"<p class='meta'>The latest attempt failed ({_esc(fel)}). "
+                "Showing the last valid figure.</p>"
             )
         ny = _ar_ny_kvot(row, now)
-        ny_html = "<p class='ny-kvot'>ny kvot</p>" if ny else ""
+        ny_html = "<p class='new-quota'>new quota</p>" if ny else ""
         cards.append(
             "<article class='meter'>"
             f"<header><h3>{_esc(source_label(source))}</h3>"
             f"<span>{_esc(plan)}</span></header>"
-            f"<p class='big'>{_fmt_pct(left)} kvar</p>"
+            f"<p class='big'>{_fmt_pct(left)} left</p>"
             f"{ny_html}"
             f"<div class='bar' aria-hidden='true'><span style='width:{width:.1f}%'></span></div>"
-            f"<p class='meta'>Använt {_fmt_pct(row.procent_anvant)}{mattad} · återställning om {_fmt_reset(_sekunder_kvar(row, now))}</p>"
-            f"<p class='meta'>Senast {_esc(_local(row.tid).strftime('%Y-%m-%d %H:%M'))}</p>"
+            f"<p class='meta'>Used {_fmt_pct(row.procent_anvant)}{mattad} · resets in {_fmt_reset(_sekunder_kvar(row, now))}</p>"
+            f"<p class='meta'>Last reading {_esc(_local(row.tid).strftime('%Y-%m-%d %H:%M'))}</p>"
             f"{delar}"
             f"{age}"
             f"{fel_html}"
@@ -520,19 +520,19 @@ def _latest(rows: list[Row], now: datetime) -> str:
 
 
 def _okant_kort(source: str, row: Row, codex_not: str) -> str:
-    """Okänt läge, utan stapel. Gäller både oläsbar siffra och utgånget fönster."""
+    """Unknown state, with no bar. Covers both an unreadable figure and an expired window."""
     if row.ok and row.procent_anvant is not None:
         meta = (
-            f"{_esc(UTGANGEN_NOT)}. Senast {_fmt_pct(row.procent_anvant)} använt "
-            f"den {_esc(_local(row.tid).strftime('%Y-%m-%d'))} kl. {_esc(_local(row.tid).strftime('%H:%M'))}, "
-            "fönstret har återställts sedan dess."
+            f"{_esc(EXPIRED_NOTE)}. Last reading {_fmt_pct(row.procent_anvant)} used "
+            f"on {_esc(_local(row.tid).strftime('%Y-%m-%d'))} at {_esc(_local(row.tid).strftime('%H:%M'))}; "
+            "the window has reset since then."
         )
     else:
-        meta = _esc(row.fel or "senaste mätningen misslyckades")
+        meta = _esc(row.fel or "the latest measurement failed")
     return (
-        "<article class='meter meter-okant'>"
+        "<article class='meter meter-unknown'>"
         f"<header><h3>{_esc(source_label(source))}</h3></header>"
-        "<p class='big'>okänt</p>"
+        "<p class='big'>unknown</p>"
         f"<p class='meta'>{meta}</p>"
         f"{codex_not}"
         "</article>"
@@ -544,11 +544,11 @@ def _prognos_avsnitt(rows: list[Row], now: datetime) -> str:
     if not found:
         return ""
     return (
-        "<section class='card'><h2>Veckoprognos</h2>"
-        "<p class='note'>Snittakt från 0 % vid periodens start, sju dygn före återställning, "
-        "dragen till resetdatumet. Om takten de senaste 48 timmarna skiljer sig mer än 20 % "
-        "nämns den också. Heldragen linje är uppmätt, streckad linje är prognosen "
-        "och den vågräta linjen är taket på 100 %.</p>"
+        "<section class='card'><h2>Weekly forecast</h2>"
+        "<p class='note'>Average rate from 0% at the start of the period, seven days before reset, "
+        "drawn out to the reset date. If the rate over the last 48 hours differs by more than 20% "
+        "that figure is mentioned too. A solid line is measured, a dashed line is the forecast, "
+        "and the horizontal line is the 100% cap.</p>"
         "<div class='forecasts'>"
         + "".join(_prognos_kort(item) for item in found)
         + "</div></section>"
@@ -562,7 +562,7 @@ def _prognos_kort(item: Prognos) -> str:
         return (
             "<article class='forecast'>"
             f"<header><h3>{namn}</h3></header>"
-            f"<p class='meta'>{_esc(UTGANGEN_NOT)}, ingen prognos.</p>"
+            f"<p class='meta'>{_esc(EXPIRED_NOTE)}, no forecast.</p>"
             f"{codex_not}"
             "</article>"
         )
@@ -570,26 +570,26 @@ def _prognos_kort(item: Prognos) -> str:
         return (
             "<article class='forecast'>"
             f"<header><h3>{namn}</h3></header>"
-            "<p class='meta'>för lite data</p>"
+            "<p class='meta'>not enough data</p>"
             "</article>"
         )
     if item.over_taket:
-        klass, markering = "over", "över taket"
+        klass, markering = "over", "over the cap"
     elif item.prognos_procent < 100 - 1e-4:
-        klass, markering = "ok", "under taket"
+        klass, markering = "ok", "under the cap"
     else:
-        klass, markering = "ok", "på taket"
+        klass, markering = "ok", "at the cap"
     reset_text = _local(item.reset_tid).strftime("%Y-%m-%d %H:%M")
     mattad = ""
     if item.kalla.startswith("codex:") and item.punkter:
-        mattad = f" senast mätt kl. {_local(item.punkter[-1][0]).strftime('%H:%M')}"
-    text = f"Prognos {_fmt_pct(item.prognos_procent)}{mattad} vid återställning {reset_text}."
+        mattad = f" last measured at {_local(item.punkter[-1][0]).strftime('%H:%M')}"
+    text = f"Forecast {_fmt_pct(item.prognos_procent)}{mattad} at reset {reset_text}."
     if item.prognos_48h is not None and skiljer_sig(item.prognos_procent, item.prognos_48h):
-        text += f" Senaste 48 timmarna ger {_fmt_pct(item.prognos_48h)}."
+        text += f" The last 48 hours project {_fmt_pct(item.prognos_48h)}."
     if item.over_taket and item.nar_taket is not None:
-        text += f" Taket nås {_local(item.nar_taket).strftime('%Y-%m-%d %H:%M')}."
+        text += f" The cap is reached {_local(item.nar_taket).strftime('%Y-%m-%d %H:%M')}."
     elif item.over_taket:
-        text += " Taket är redan nått."
+        text += " The cap is already reached."
     return (
         f"<article class='forecast {klass}'>"
         f"<header><h3>{namn}</h3><span class='pill'>{markering}</span></header>"
@@ -635,14 +635,14 @@ def _prognos_svg(item: Prognos) -> str:
         f"{x_of(item.reset_tid):.1f},{y_of(item.prognos_procent):.1f}"
     )
     y100 = y_of(100.0)
-    label = f"{source_label(item.kalla)}, prognos {_fmt_pct(item.prognos_procent)}"
+    label = f"{source_label(item.kalla)}, forecast {_fmt_pct(item.prognos_procent)}"
     parts = [
         f"<svg viewBox='0 0 {WIDTH} {height}' role='img' aria-label='{_esc(label)}'>",
         f"<rect class='chart-bg' x='0' y='0' width='{WIDTH}' height='{height}'/>",
-        f"<line class='taklinje' x1='{PAD_L}' y1='{y100:.1f}' x2='{WIDTH - PAD_R}' y2='{y100:.1f}'/>",
+        f"<line class='cap-line' x1='{PAD_L}' y1='{y100:.1f}' x2='{WIDTH - PAD_R}' y2='{y100:.1f}'/>",
         f"<text class='axis' x='{WIDTH - PAD_R}' y='{max(PAD_T + 11, y100 - 4):.1f}' text-anchor='end'>100 %</text>",
         f"<polyline class='{slug}' fill='none' stroke-width='2.2' points='{actual}'/>",
-        f"<polyline class='prognoslinje linje-{farg}' points='{forecast}'/>",
+        f"<polyline class='forecast-line linje-{farg}' points='{forecast}'/>",
     ]
     for tid, pct in pts:
         parts.append(f"<circle class='{slug} dot' cx='{x_of(tid):.1f}' cy='{y_of(pct):.1f}' r='2.6'/>")
@@ -671,7 +671,7 @@ def _aware_utc(dt: datetime) -> datetime:
 _STAPEL_MAX = 130.0
 _STAPEL_FONT = 11.0
 _STAPEL_FONT_MIN = 8.0
-# Andel av teckenstorleken. Tilltagen så att grannetiketter inte möts.
+# Fraction of the font size. Generous so neighboring labels do not meet.
 _STAPEL_TECKEN = 0.62
 
 
@@ -684,7 +684,7 @@ def _reset_tid_rad(row: Row) -> datetime | None:
 
 
 def _stapel_reset(row: Row, latest: dict[str, Row]) -> datetime | None:
-    """Egen återställningstid. Delkvot utan resets_at ärver SuperGroks."""
+    """Own reset time. A sub-quota with no resets_at inherits SuperGrok's."""
     if row.aterstallning_tid is not None:
         return _aware(row.aterstallning_tid)
     if row.kalla.startswith("supergrok:"):
@@ -697,7 +697,7 @@ def _stapel_reset(row: Row, latest: dict[str, Row]) -> datetime | None:
 
 
 def _stapel_kvar(row: Row, latest: dict[str, Row], now: datetime, utgangen: bool) -> str:
-    """Tid kvar från rapportens genereringstid. Utgånget fönster eller saknad tid blir streck."""
+    """Time left from when the report is generated. An expired window or a missing time becomes a dash."""
     if utgangen:
         return format_tid_kvar(None)
     reset = _stapel_reset(row, latest)
@@ -717,22 +717,22 @@ def _stapel_px(text: str, font: float) -> float:
 
 
 def _stapel_yta(namn: list[str]) -> tuple[float, float]:
-    """SVG-bredd och teckenstorlek så att etiketterna under staplarna inte krockar.
+    """SVG width and font size so the labels under the bars do not collide.
 
-    Först krymps texten, ned till 8 px. Räcker inte det breddas diagrammet och
-    kortet får rulla i sidled, så bokstäverna inte skalas sönder.
+    The text shrinks first, down to 8 px. If that is not enough the chart widens and
+    the card scrolls sideways, so the letters are not scaled into mush.
     """
     pad_l, pad_r = 46.0, 12.0
     glapp = 6.0
     count = max(len(namn), 1)
-    prover = list(namn) + ["ny kvot", "100,0 %", "↑ 999,9 %", "okänt"]
+    prover = list(namn) + ["new quota", "100.0%", "↑ 999.9%", "unknown"]
     font = _STAPEL_FONT
     bredd = float(WIDTH)
 
     def ryms(font_px: float, svg_bredd: float) -> bool:
         slot = (svg_bredd - pad_l - pad_r) / count
         for text in prover:
-            storlek = min(9.0, font_px) if text == "ny kvot" else font_px
+            storlek = min(9.0, font_px) if text == "new quota" else font_px
             if _stapel_px(text, storlek) + glapp > slot:
                 return False
         return True
@@ -741,14 +741,14 @@ def _stapel_yta(namn: list[str]) -> tuple[float, float]:
         font = round(font - 0.5, 1)
     if not ryms(font, bredd):
         behov = max(
-            _stapel_px(text, min(9.0, font) if text == "ny kvot" else font) + glapp for text in prover
+            _stapel_px(text, min(9.0, font) if text == "new quota" else font) + glapp for text in prover
         )
         bredd = pad_l + pad_r + behov * count
     return bredd, font
 
 
 def _stapel_ordning(source: str) -> tuple[int, str]:
-    """SuperGrok, alla dess delposter (även nya), Grok Bot, Codex vecka, Codex 5 h."""
+    """SuperGrok, every line item (including new ones), Grok Bot, Codex week, Codex 5 h."""
     if source == "supergrok":
         return (0, "")
     if source.startswith("supergrok:"):
@@ -759,17 +759,17 @@ def _stapel_ordning(source: str) -> tuple[int, str]:
 
 
 def _med_kanda_delkvoter(rows: list[Row], latest: dict[str, Row]) -> dict[str, Row]:
-    """Visa tidigare kända SuperGrok-delkvoter som mätt 0 % när svaret saknar delposter helt.
+    """Show previously known SuperGrok sub-quotas as a measured 0% when the response has no line items.
 
-    Efter en återställning skickar API:t ofta inga delposter alls. Diagrammet ska ändå
-    visa alla kvoter, så en känd delkvot som saknas räknas som 0 % med totalens tid
-    och återställning. Gäller bara när totalen är en giltig mätning.
+    After a reset the API often sends no line items at all. The chart should still
+    show every quota, so a known sub-quota that is missing counts as 0% with the total's time
+    and reset. This applies only when the total is a valid measurement.
     """
     total = latest.get("supergrok")
     if total is None or not total.ok or total.procent_anvant is None:
         return latest
     if any(kalla.startswith("supergrok:") for kalla in latest):
-        # Svaret har egna delposter; en som saknas har tagits bort eller bytt namn.
+        # The response has its own line items; a missing one was removed or renamed.
         return latest
     kanda = {row.kalla for row in rows if row.kalla.startswith("supergrok:")}
     out = dict(latest)
@@ -780,11 +780,11 @@ def _med_kanda_delkvoter(rows: list[Row], latest: dict[str, Row]) -> dict[str, R
 
 
 def _stapel(rows: list[Row], now: datetime) -> str:
-    """Stapel per kvot. Fylld del är läget nu, streckad del prognosen vid reset.
+    """One bar per quota. The filled part is the level now, the dashed part is the forecast at reset.
 
-    En mätt 0 % får siffran och etiketten ny kvot, men ingen stapel.
-    Okänt ritas inte heller. Ett tillfälligt fel ritar senaste giltiga siffra
-    i fönstret, med ålder. Varje delkvot i senaste svaret har en egen kolumn.
+    A measured 0% gets the figure and the label new quota, but no bar.
+    Unknown is not drawn either. A temporary failure draws the last valid figure
+    in the window, with its age. Each sub-quota in the latest response has its own column.
     """
     latest, hoppade = _visa_per_kalla(rows, now)
     if not latest:
@@ -797,7 +797,7 @@ def _stapel(rows: list[Row], now: datetime) -> str:
         forecast.pop(kalla, None)
     sources = sorted(latest, key=_stapel_ordning)
     count = len(sources)
-    # Samma rityta som förut (208 px). Extra botten får plats med etiketten ny kvot.
+    # Same drawing area as before (208 px). Extra bottom room fits the new quota label.
     height = 372
     pad_l, pad_r, pad_t, pad_b = 46.0, 12.0, 20.0, 144.0
     bredd, font = _stapel_yta([source_label(source) for source in sources])
@@ -822,22 +822,22 @@ def _stapel(rows: list[Row], now: datetime) -> str:
     y100 = y_of(100.0)
     parts = [
         "<section class='card stapeldiagram'>",
-        "<div class='stapel-huvud'><h2>Användning</h2>"
-        "<details class='info'><summary title='Förklaring' aria-label='Förklaring'>i</summary>"
-        "<p class='note'>Fylld stapel är läget nu. En mätt 0 % visas som 0,0 % med etiketten "
-        "ny kvot och ingen stapel, så att en ny kvot inte ser ut som förbrukning. Misslyckas en "
-        "mätning visas senaste giltiga siffra i samma fönster, med hur gammal den är under tiden "
-        "kvar. Finns ingen sådan, eller har fönstret återställts, står det okänt i grått och "
-        "utan stapel. Varje SuperGrok-delkvot har en "
-        "egen stapel, även vid 0 %. Skickar API:t inga delposter efter en återställning visas "
-        "tidigare kända delkvoter som ny kvot. Den streckade delen är prognosen vid reset, grön "
-        "på eller under 100 % och röd över. Linjen är 100 %. Över 130 % kapas och får en pil. "
-        "Under siffrorna står tiden kvar till återställning, grå och röd om prognosen är över "
-        "100 %.</p></details></div>",
-        "<div class='stapel-legend'><span><i class='lg-nu'></i>Förbrukat</span>"
-        "<span><i class='lg-prognos'></i>Prognos vid återställning</span></div>",
+        "<div class='stapel-huvud'><h2>Usage</h2>"
+        "<details class='info'><summary title='Explanation' aria-label='Explanation'>i</summary>"
+        "<p class='note'>A filled bar is the level now. A measured 0% is shown as 0.0% with the label "
+        "new quota and no bar, so a fresh quota does not look like usage. If a "
+        "measurement fails, the last valid figure in the same window is shown, with its age under the time "
+        "left. If there is no such figure, or the window has reset, the label is unknown in grey and "
+        "there is no bar. Each SuperGrok sub-quota has its "
+        "own bar, including at 0%. If the API sends no line items after a reset, "
+        "previously known sub-quotas are shown as new quota. The dashed part is the forecast at reset, green "
+        "at or under 100% and red above. The line is 100%. Above 130% the bar is clipped and gets an arrow. "
+        "Under the figures is the time left until reset, grey, and red if the forecast is over "
+        "100%.</p></details></div>",
+        "<div class='stapel-legend'><span><i class='lg-nu'></i>Used</span>"
+        "<span><i class='lg-prognos'></i>Forecast at reset</span></div>",
         f"<svg class='stapel'{svg_style} viewBox='0 0 {bredd_hel} {height}' role='img' "
-        "aria-label='Kvot och prognos vid återställning'>",
+        "aria-label='Quota and forecast at reset'>",
         f"<rect class='chart-bg' x='0' y='0' width='{bredd_hel}' height='{height}'/>",
     ]
     for index, source in enumerate(sources):
@@ -878,8 +878,8 @@ def _stapel(rows: list[Row], now: datetime) -> str:
             prognos_text = None if prognos is None else _fmt_pct(prognos)
         kvar_text = _stapel_kvar(row, latest, now, okand)
         kvar_klass = "bar-kvar over" if prognos is not None and prognos > 100 + 1e-4 else "bar-kvar"
-        varde_klass = "bar-okant" if okand else "bar-varde"
-        varde_text = "okänt" if okand else _fmt_pct(current)
+        varde_klass = "bar-unknown" if okand else "bar-varde"
+        varde_text = "unknown" if okand else _fmt_pct(current)
         stil = f" style='font-size:{_css_px(font)}px'"
         ny_stil = f" style='font-size:{_css_px(min(9.0, font))}px'"
         parts.append(
@@ -893,7 +893,7 @@ def _stapel(rows: list[Row], now: datetime) -> str:
         if ny:
             parts.append(
                 f"<text class='bar-ny' x='{cx:.1f}' y='{y_ny:.1f}' text-anchor='middle'{ny_stil}>"
-                "ny kvot</text>"
+                "new quota</text>"
             )
         if prognos_text is not None:
             parts.append(
@@ -906,13 +906,13 @@ def _stapel(rows: list[Row], now: datetime) -> str:
         )
         if source in hoppade:
             alder_stil = f" style='font-size:{_css_px(min(9.0, font))}px'"
-            alder_text = f"för {format_alder(alder_sekunder(row.tid, now))}"
+            alder_text = f"{format_alder(alder_sekunder(row.tid, now))} ago"
             parts.append(
                 f"<text class='bar-alder' x='{cx:.1f}' y='{y_alder:.1f}' text-anchor='middle'{alder_stil}>"
                 f"{_esc(alder_text)}</text>"
             )
     parts.append(
-        f"<line class='taklinje' x1='{pad_l}' y1='{y100:.1f}' x2='{bredd_hel - pad_r}' y2='{y100:.1f}'/>"
+        f"<line class='cap-line' x1='{pad_l}' y1='{y100:.1f}' x2='{bredd_hel - pad_r}' y2='{y100:.1f}'/>"
     )
     parts.append(
         f"<text class='axis' x='{pad_l - 6}' y='{y100 + 4:.1f}' text-anchor='end'>100 %</text>"
@@ -925,16 +925,16 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
     clock = now or datetime.now(timezone.utc)
     banner = ""
     if demo:
-        banner = "<p class='banner'>Exempeldata, inte dina riktiga kvoter.</p>"
+        banner = "<p class='banner'>Sample data, not your real quotas.</p>"
     generated = _local(clock).strftime("%Y-%m-%d %H:%M")
     return f"""<!DOCTYPE html>
-<html lang="sv">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" type="image/svg+xml" href="{favicon_href()}">
-<title>AI-kvotmätare</title>
+<title>AI quota meter</title>
 <style>
   {_theme_css()}
   * {{ box-sizing: border-box; }}
@@ -958,8 +958,8 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   .meta, .note, .empty {{ color: var(--muted); font-size: 0.86rem; }}
   .bar {{ height: 8px; background: var(--bar-track); border-radius: 99px; overflow: hidden; }}
   .bar span {{ display: block; height: 100%; background: var(--accent); }}
-  .ny-kvot {{ margin: -4px 0 8px; font-size: 0.75rem; color: var(--ink); }}
-  .meter-okant .big {{ color: var(--muted); }}
+  .new-quota {{ margin: -4px 0 8px; font-size: 0.75rem; color: var(--ink); }}
+  .meter-unknown .big {{ color: var(--muted); }}
   .forecasts {{ display: grid; gap: 12px; }}
   .forecast {{ border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 8px; }}
   .forecast.ok {{ box-shadow: inset 4px 0 0 var(--ok); }}
@@ -968,12 +968,12 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   .pill {{ font-size: 0.78rem; font-weight: 650; border-radius: 99px; padding: 2px 8px; }}
   .forecast.ok .pill {{ color: var(--ok-ink); background: var(--ok-bg); }}
   .forecast.over .pill {{ color: var(--over-ink); background: var(--over-bg); }}
-  .prognoslinje {{ fill: none; stroke-width: 2; stroke-dasharray: 6 4; }}
+  .forecast-line {{ fill: none; stroke-width: 2; stroke-dasharray: 6 4; }}
   .linje-ok {{ stroke: var(--ok); }}
   .linje-over {{ stroke: var(--over); }}
   .dot-ok {{ fill: var(--ok); stroke: none; }}
   .dot-over {{ fill: var(--over); stroke: none; }}
-  .taklinje {{ stroke: var(--tak); stroke-dasharray: 4 3; }}
+  .cap-line {{ stroke: var(--tak); stroke-dasharray: 4 3; }}
   .stapel-huvud {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
   .stapel-huvud h2 {{ margin: 0; }}
   details.info {{ display: inline-block; }}
@@ -993,7 +993,7 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
   .bar-pil {{ fill: var(--over); }}
   .bar-varde {{ fill: var(--ink); font-size: 11px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
   .bar-ny {{ fill: var(--ink); font-size: 9px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
-  .bar-okant {{ fill: var(--muted); font-size: 11px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
+  .bar-unknown {{ fill: var(--muted); font-size: 11px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
   .bar-kvar {{ fill: var(--muted); font-size: 11px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
   .bar-kvar.over {{ fill: var(--over); }}
   .bar-alder {{ fill: var(--muted); font-size: 9px; font-family: "Avenir Next", "Segoe UI", sans-serif; }}
@@ -1018,17 +1018,17 @@ def render(rows: list[Row], *, demo: bool = False, now: datetime | None = None) 
 </head>
 <body>
 <main>
-  <h1>AI-kvotmätare</h1>
-  <p class="lede">Lokal logg. Sidan öppnas som fil och pratar inte med någon server. Uppdaterad { _esc(generated) }.</p>
+  <h1>AI quota meter</h1>
+  <p class="lede">Local log. The page opens as a file and does not talk to any server. Updated { _esc(generated) }.</p>
   {banner}
   {_stapel(rows, clock)}
   {_latest(rows, clock)}
   {_prognos_avsnitt(rows, clock)}
   {_chart(rows, mode="timme", now=clock)}
-  {_chart(rows, mode="dag", now=clock)}
-  {_table(rows, "dag", "Förbrukning per dag")}
-  {_table(rows, "vecka", "Förbrukning per vecka")}
-  {_table(rows, "manad", "Förbrukning per månad")}
+  {_chart(rows, mode="day", now=clock)}
+  {_table(rows, "day", "Usage per day")}
+  {_table(rows, "week", "Usage per week")}
+  {_table(rows, "month", "Usage per month")}
 </main>
 </body>
 </html>
