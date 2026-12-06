@@ -139,6 +139,20 @@ The SQLite file, logs, `.env`, and generated HTML that contains measurements are
 - At the top: one bar per quota. The filled part is the current level, and a faint dashed part is the forecast at reset when one exists. A horizontal line sits at 100%. The forecast is green at or under the cap, red above. Above 130% it is clipped with an arrow and a label. Under the percents is the time left until reset, computed when the report is built: `1d 4h`, `5h 20m`, or `38m`. If the time is missing, or the window has expired, it shows –. The row is grey, and red if the forecast is over 100%. A sub-quota with no time of its own shows SuperGrok's. Every SuperGrok sub-quota from the latest response has its own bar, including at 0%, in the order SuperGrok, the sub-quotas, Grok Bot, Codex week, and Codex 5 h. A measured 0% has no bar, only the figure 0.0% and the label new quota. If there are many labels the text shrinks, and if needed the chart widens so they do not collide. Inline SVG, colors through the CSS variables
 - A weekly forecast for quotas with a week window. The period starts at reset minus seven days with 0% used. The main forecast is the average rate (latest percent divided by the time since the period start) drawn out to the reset date. The slope of the last 48 hours is mentioned if it differs by more than 20%. Green at or under 100%, red above, and then the time the cap is reached. Without a reset date it says "not enough data". Codex 5 h is not included
 
+### Screenshots
+
+Quota cards with what is left and when each limit resets:
+
+![Quota cards](docs/screenshots/cards.png)
+
+Weekly forecast per quota, with the projected value at reset:
+
+![Weekly forecast charts](docs/screenshots/forecast.png)
+
+The last 48 hours and the last two months:
+
+![History charts](docs/screenshots/history.png)
+
 ## Try it without real quotas
 
 ```bash
