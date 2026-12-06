@@ -6,6 +6,8 @@ Starting point: [kDolphin/grok-usage](https://github.com/kDolphin/grok-usage) co
 
 Built with Grok Build. The user interface and the reports are in English.
 
+![Quota bars at the top of the report](docs/screenshots/overview.png)
+
 ## What is measured
 
 | Source | How |
