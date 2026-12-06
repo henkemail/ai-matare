@@ -35,7 +35,7 @@ Codex uses no token. `~/.codex/auth.json` is not read, and no call is made to Co
 Clone the repo and stay in it. Do not fill in the paths in the plist template by hand. The install script does that.
 
 ```bash
-git clone https://github.com/henkemail/ai-matare.git
+git clone https://github.com/henkemail/ai-meter.git
 cd ai-matare
 bash scripts/install.sh
 ```

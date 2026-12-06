@@ -22,7 +22,7 @@ This project was built with Grok Build.
 
 ## Delivery
 - Leave the changes as a commit on your own branch (for example `grok/<short-name>`), never directly on `main`. The maintainer reviews and merges.
-- No `git push`. The maintainer pushes to GitHub (henkemail/ai-matare) after review.
+- No `git push`. The maintainer pushes to GitHub (henkemail/ai-meter) after review.
 - The wish list stays outside this repo.
 - Build generally: no special cases.
 
