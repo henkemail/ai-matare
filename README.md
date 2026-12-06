@@ -1,48 +1,38 @@
-# AI-kvotmätare
+# AI Meter
 
-Lokal mätare för Mac (lätt, inget som ligger och fläktar). Den loggar hur mycket
-av AI-kvoten som är använd, var 15:e minut, och skriver en HTML-sida med grafer
-och tabeller. Sidan öppnas som en fil. Ingen webbserver, inget skickas till tredje part.
+A local quota meter for SuperGrok, Grok Bot, and Codex. It is a lightweight meter for Mac: it logs usage at a fixed interval and writes an HTML page with charts and tables. The page opens as a file. There is no web server. Nothing is sent to a third party beyond the quota calls already used to read your own quota (the same calls as [kDolphin/grok-usage](https://github.com/kDolphin/grok-usage)).
 
-Utgångspunkt: [kDolphin/grok-usage](https://github.com/kDolphin/grok-usage)
-commit `4230e46cce7e56197da61c193c96fc7224cdf435`. SuperGrok och Grok Bot använder
-samma inloggningsfiler och samma kvot-anrop. Codex läses bara lokalt.
-Se [NOTICE.md](NOTICE.md).
+Starting point: [kDolphin/grok-usage](https://github.com/kDolphin/grok-usage) commit `4230e46cce7e56197da61c193c96fc7224cdf435`. SuperGrok and Grok Bot use the same login files and the same quota calls. Codex is read only from local logs. See [NOTICE.md](NOTICE.md).
 
-## Vad som mäts
+Built with Grok Build. The user interface and the reports are in Swedish.
 
-| Källa | Hur |
+## What is measured
+
+| Source | How |
 | --- | --- |
-| SuperGrok, totalt | `GET https://cli-chat-proxy.grok.com/v1/billing?format=credits` med token från `~/.grok/auth.json`. Totalen är fältet `creditUsagePercent`; saknas det används summan av alla delposter |
-| Build, Imagine, App Builder, Chatt och övriga produkter | samma svar, fältet `productUsage`, en rad per produkt som API:t skickar. Nya produkter visas utan kodändring; `labels.py` ger bara snyggare namn, annars härleds namnet ur nyckeln |
-| Grok Bot, totalt | `POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus` |
-| Codex, 5 h och vecka | Senaste `token_count` med `rate_limits` i `~/.codex/sessions`. Ingen auth-fil och inget nätanrop. |
+| SuperGrok, total | `GET https://cli-chat-proxy.grok.com/v1/billing?format=credits` with a token from `~/.grok/auth.json`. The total is the field `creditUsagePercent`; if it is missing, the sum of every line item is used |
+| Build, Imagine, App Builder, Chat, and other products | the same response, field `productUsage`, one row per product the API sends. New products show up without a code change; `labels.py` only supplies a nicer name, otherwise the name is derived from the key |
+| Grok Bot, total | `POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus` |
+| Codex, 5 h and week | the latest `token_count` that has `rate_limits` in `~/.codex/sessions`. No auth file and no network call |
 
-Grok Bot delas inte upp per bot. grok-usage och användningsanropet ger en
-samlad procent, så tabellen visar totalen.
+Grok Bot is not split per bot. grok-usage and the usage call return one combined percent, so the table shows the total.
 
-## Krav
+## Requirements
 
 - macOS
-- Python 3.10 eller nyare (`python3`)
-- `openssl` (finns med macOS, behövs bara om Grok Bot-token ska dekrypteras)
-- Inloggning som grok-usage redan använder:
-  - SuperGrok: kör `grok` en gång så att `~/.grok/auth.json` finns
-  - Grok Bot: antingen inloggning i appen Grok Usage (nyckelring `com.kdolphin.grok-usage.bot`) eller lokal Grok Bot (`~/Library/Application Support/Grok Bot/sand-secrets.json`)
+- Python 3.10 or newer (`python3`)
+- `openssl` (ships with macOS; needed only when a Grok Bot token must be decrypted)
+- The same login grok-usage already uses:
+  - SuperGrok: run `grok` once so that `~/.grok/auth.json` exists
+  - Grok Bot: either a login in the Grok Usage app (keychain `com.kdolphin.grok-usage.bot`) or a local Grok Bot (`~/Library/Application Support/Grok Bot/sand-secrets.json`)
 
-Inga lösenord, token eller cookies ligger i den här koden. De läses bara från
-din dator när skriptet körs, och skrivs aldrig till loggen. Om SuperGrok-token
-är på väg att gå ut förnyas den mot `auth.x.ai` och `~/.grok/auth.json` skrivs
-om, på samma sätt som grok-usage.
+Tokens and cookies are read only on this machine. No passwords, tokens, or cookies are stored in this code. They are read from the computer when the script runs, and they are never written to the log. If the SuperGrok token is about to expire, it is renewed against `auth.x.ai` and written back to `~/.grok/auth.json`, the same behavior as grok-usage.
 
-Codex använder ingen token. `~/.codex/auth.json` läses inte, och inget anrop
-görs mot Codex eller ChatGPT. Loggarna läses bakifrån, en rad i taget, och
-bara `rate_limits` ur `token_count` behålls.
+Codex uses no token. `~/.codex/auth.json` is not read, and no call is made to Codex or ChatGPT. The logs in `~/.codex/sessions` are read backwards, one line at a time, and only `rate_limits` from `token_count` is kept. `wham/usage` is deliberately not wired up.
 
-## Installera
+## Install
 
-Klona repot och ställ dig i det. Byt inte ut sökvägarna i mallen för hand.
-Installationsskriptet gör det.
+Clone the repo and stay in it. Do not fill in the paths in the plist template by hand. The install script does that.
 
 ```bash
 git clone https://github.com/henkemail/ai-matare.git
@@ -50,117 +40,128 @@ cd ai-matare
 bash scripts/installera.sh
 ```
 
-Det skriptet:
+On macOS that script:
 
-1. skapar `~/Library/Logs/ai-matare/` och `~/Library/Application Support/ai-matare/`
-2. fyller i `launchd/se.idealis.ai-matare.plist.example`
-3. sparar resultatet som `~/Library/LaunchAgents/se.idealis.ai-matare.plist`
-4. startar jobbet i din användarsession (`gui/$UID`, inte som root)
+1. creates `~/Library/Logs/ai-matare/` and `~/Library/Application Support/ai-matare/`
+2. fills in `launchd/se.idealis.ai-matare.plist.example`
+3. saves the result as `~/Library/LaunchAgents/se.idealis.ai-matare.plist`
+4. starts the job in your user session (`gui/$UID`, not as root)
 
-Jobbet kör `python3 matare.py samla` vid start och sedan var 900:e sekund.
-Varje körning är ett kort anrop och avslutas direkt.
+The launchd label is `se.idealis.ai-matare`. The job runs `python3 matare.py samla` at load (`RunAtLoad`) and then every 900 seconds (`StartInterval` in the plist template). Each run is a short call and exits immediately.
 
-Öppna rapporten:
+Open the report:
 
 ```bash
 open "$HOME/Library/Application Support/ai-matare/rapport.html"
 ```
 
-## Starta
+`AI_MATARE_HOME`, if set, overrides the data directory (see `ai_matare/db.py`). The database is then `$AI_MATARE_HOME/matare.sqlite` and the report is `$AI_MATARE_HOME/rapport.html`. Leave it unset to use `~/Library/Application Support/ai-matare/`.
 
-Om jobbet redan är installerat men stoppat:
+## Start
+
+If the job is already installed but stopped:
 
 ```bash
 bash scripts/starta.sh
 ```
 
-En mätning utan att vänta på launchd:
+One measurement without waiting for launchd:
 
 ```bash
 python3 matare.py samla
+python3 matare.py rapport
 python3 matare.py senaste
 ```
 
-Codex utan färsk loggrad, som manuell reserv:
+| Command | What it does |
+| --- | --- |
+| `samla` | Fetch quotas and append a row |
+| `rapport` | Rebuild the HTML from the database |
+| `senaste` | Show the latest measurement |
+| `codex-manuell` | Save a Codex percent by hand |
+| `demo` | Build a sample report; does not touch real quotas |
+
+Codex when there is no fresh log line, as a manual fallback:
 
 ```bash
 python3 matare.py codex-manuell 19,5 vecka
 python3 matare.py codex-manuell 8
 ```
 
-`5h` är standard om fönstret utelämnas. Procent ska vara 0 till 100.
+`5h` is the default when the window is omitted. The percent must be from 0 to 100. A decimal comma is accepted.
 
-## Stoppa
+## Stop
 
-Jobbet stannar. Databasen ligger kvar.
+The job stops. The database stays.
 
 ```bash
 bash scripts/stoppa.sh
 ```
 
-## Avinstallera
+## Uninstall
 
-Tar bort plisten och laddar ur jobbet. Historiken tas inte bort.
+Removes the plist and unloads the job. History is not deleted.
 
 ```bash
 bash scripts/avinstallera.sh
 ```
 
-Radera historiken själv, om du vill:
+Delete the history yourself if you want to:
 
 ```bash
 rm -rf "$HOME/Library/Application Support/ai-matare" "$HOME/Library/Logs/ai-matare"
 ```
 
-## Filer på din Mac
+## Files on your Mac
 
-| Fil | Innehåll |
+| File | Contents |
 | --- | --- |
-| `~/Library/Application Support/ai-matare/matare.sqlite` | mätningarna |
-| `~/Library/Application Support/ai-matare/rapport.html` | grafer och tabeller |
-| `~/Library/Logs/ai-matare/` | det launchd skriver |
+| `~/Library/Application Support/ai-matare/matare.sqlite` | the measurements |
+| `~/Library/Application Support/ai-matare/rapport.html` | charts and tables |
+| `~/Library/Logs/ai-matare/` | what launchd writes (`stdout.log`, `stderr.log`) |
 
-SQLite-filen, loggar, `.env` och genererad HTML med mätdata är gitignorerade
-och ska inte committas.
+The SQLite file, logs, `.env`, and generated HTML that contains measurements are gitignored and should not be committed.
 
-## Rapporten
+## The report
 
-- Grafer: varje mätning de senaste 48 timmarna, och sista mätningen per dag under två månader
-- Tabeller: förbrukning per dag, vecka och månad, en rad per källa
-- Förbrukning är hur många procentenheter kvoten steg mellan två mätningar
-- Om procenten faller mer än en enhet räknas det som en återställning, inte som negativ förbrukning
-- Olika källor är olika potter. Lägg inte ihop SuperGrok, Grok Bot och Codex
-- Codex visar dataålder, tiden sedan loggens tidsstämpel. Utan data står det "Codex: ingen data än"
-- SuperGrok-kortet listar alla delposter från senaste svaret och deras summa, även de som ligger på 0 %. Delposter som inte kom med i senaste svaret visas inte längre
-- Har en kvots fönster återställts efter senaste mätningen (t.ex. Codex 5 h), eller om siffran inte gick att läsa, står det "okänt" i dämpad grå och ingen stapel ritas. En mätt 0 % är något annat: siffran 0,0 % och etiketten ny kvot, utan stapel, i diagrammet och på kortet. Vid utgånget fönster står det "Ingen mätning i aktuellt fönster" och ingen prognos görs
-- Sidan följer systemets ljusa eller mörka läge via `prefers-color-scheme` och CSS-variabler. Båda lägena är läsbara
-- Ikonen i bokmärkesfältet är en inbäddad SVG-mätare. Ingen extern fil och inget nätanrop
-- Överst: en stapel per kvot. Fylld del är läget nu, och en svag streckad del är prognosen vid reset när den finns. Vågrät linje vid 100 %. Prognosdelen är grön på eller under taket, röd över. Över 130 % kapas med pil och etikett. Under procentsiffrorna står tiden kvar till återställning, räknad när rapporten skapas: `1d 4h`, `5h 20m` eller `38m`. Saknas tid, eller är fönstret utgånget, står det –. Raden är grå, och röd om prognosen är över 100 %. En delkvot utan egen tid visar SuperGroks. Varje SuperGrok-delkvot från senaste svaret har en egen stapel, även vid 0 %, i ordningen SuperGrok, delkvoterna, Grok Bot, Codex vecka och Codex 5 h. En mätt 0 % har ingen stapel, bara siffran 0,0 % och etiketten ny kvot. Blir det många etiketter krymps texten, och vid behov breddas diagrammet så att de inte krockar. Inline-SVG, färger via CSS-variablerna
-- Veckoprognos för kvoter med veckofönster. Perioden börjar vid återställning minus sju dygn med 0 % använt. Huvudprognosen är snittakten (senaste procent delat med tiden sedan periodstart) dragen till resetdatumet. Lutningen de senaste 48 timmarna nämns om den skiljer sig mer än 20 %. Grön markering på eller under 100 %, röd över, och då tiden då taket nås. Utan resetdatum står det "för lite data". Codex 5 h ingår inte
+- Charts: every measurement from the last 48 hours, and the last measurement per day for two months
+- Tables: usage per day, week, and month, one row per source
+- Usage is how many percentage points the quota rose between two measurements
+- If the percent drops by more than one point, that counts as a reset, not as negative usage
+- The sources are separate pools. Do not add SuperGrok, Grok Bot, and Codex together
+- Codex shows data age, the time since the log timestamp. With no data the page says "Codex: ingen data än"
+- The SuperGrok card lists every line item from the latest response and their sum, including those at 0%. Line items missing from the latest response are no longer shown
+- If a quota window has reset since the last measurement (for example Codex 5 h), or if the number could not be read, the page says "okänt" in muted grey and draws no bar. A measured 0% is different: the figure 0.0%, the label ny kvot, and no bar, in the chart and on the card. For an expired window it says "Ingen mätning i aktuellt fönster" and makes no forecast
+- The page follows the system light or dark mode through `prefers-color-scheme` and CSS variables. Both modes are readable
+- The bookmark-bar icon is an embedded SVG meter. No external file and no network call
+- At the top: one bar per quota. The filled part is the current level, and a faint dashed part is the forecast at reset when one exists. A horizontal line sits at 100%. The forecast is green at or under the cap, red above. Above 130% it is clipped with an arrow and a label. Under the percents is the time left until reset, computed when the report is built: `1d 4h`, `5h 20m`, or `38m`. If the time is missing, or the window has expired, it shows –. The row is grey, and red if the forecast is over 100%. A sub-quota with no time of its own shows SuperGrok's. Every SuperGrok sub-quota from the latest response has its own bar, including at 0%, in the order SuperGrok, the sub-quotas, Grok Bot, Codex week, and Codex 5 h. A measured 0% has no bar, only the figure 0.0% and the label ny kvot. If there are many labels the text shrinks, and if needed the chart widens so they do not collide. Inline SVG, colors through the CSS variables
+- A weekly forecast for quotas with a week window. The period starts at reset minus seven days with 0% used. The main forecast is the average rate (latest percent divided by the time since the period start) drawn out to the reset date. The slope of the last 48 hours is mentioned if it differs by more than 20%. Green at or under 100%, red above, and then the time the cap is reached. Without a reset date it says "för lite data". Codex 5 h is not included
 
-## Prov utan riktiga kvoter
+## Try it without real quotas
 
 ```bash
 python3 matare.py demo
 open .demo/rapport.html
 ```
 
-Det skriver bara i `.demo/` och rör inte den riktiga databasen. Märkt exempeldata.
+`python3 matare.py demo` writes only under `.demo/` (by default `.demo/matare.sqlite` and `.demo/rapport.html`) and does not touch the real database. The sample data is labeled as such.
 
-## Tester
+## Tests
+
+The tests use `unittest`, not pytest.
 
 ```bash
 python3 -m unittest discover -s tests
 ```
 
-## Tidsgränser
+## Time limits
 
-En mätomgång ska aldrig hänga. Nätanrop har 12–20 s tidsgräns, nyckelringen (`security`) och `openssl` 10 s, SQLite väntar högst 15 s på lås och hela `samla` avbryts efter 120 s. Nätanrop och nyckelring körs innan databasen låses, så en långsam källa blockerar inte nästa körning.
+A collection run should never hang. Network calls time out at 12–20 s, the keychain (`security`) and `openssl` at 10 s, SQLite waits at most 15 s for a lock, and the whole `samla` run is aborted after 120 s. Network calls and the keychain run before the database is locked, so a slow source does not block the next run.
 
 ## Codex
 
-`python3 matare.py samla` läser senaste kvoten i `~/.codex/sessions` och sparar två källor när loggen har båda: `Codex 5 h` och `Codex vecka`. Siffrorna är `used_percent`, `resets_at` och radens tidsstämpel.
+`python3 matare.py samla` reads the latest quota in `~/.codex/sessions` and stores two sources when the log has both: `Codex 5 h` and `Codex vecka`. The figures are `used_percent`, `resets_at`, and the line's timestamp.
 
-Codex-rutorna märks "Endast Codex CLI, kan underskatta". ChatGPT-kvoten delas med Hermes (GPT-modeller), och den användningen syns inte i Codex-loggarna. Ingen godkänd automatisk källa för hela kontots användning finns: den enda är `wham/usage` med token ur `~/.codex/auth.json`, och båda är förbjudna här.
+The Codex boxes are marked "Endast Codex CLI, kan underskatta". The ChatGPT quota is shared with Hermes (GPT models), and that usage does not appear in the Codex logs. There is no approved automatic source for the whole account's usage: the only one is `wham/usage` with a token from `~/.codex/auth.json`, and both are forbidden here.
 
-Det inofficiella anropet `chatgpt.com/backend-api/wham/usage` är medvetet inte inkopplat. Saknas en loggrad går det att mata in procenten för hand med `codex-manuell`. Den reserven har ingen återställningstid, så veckoprognosen visar då "för lite data" tills en logg har gett ett resetdatum.
+The unofficial call `chatgpt.com/backend-api/wham/usage` is deliberately not wired up. If a log line is missing, you can enter the percent by hand with `codex-manuell`. That fallback has no reset time, so the weekly forecast then says "för lite data" until a log has supplied a reset date.
